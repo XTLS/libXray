@@ -225,6 +225,12 @@ LibXray.invoke(stopXrayRequest);
 LibXray.resetDNS();
 ```
 
+### Android TUN 流量准入
+
+`invokeWithTunFlowAdmission` 接受与 `invoke` 相同的 `runXray` 请求，以及绑定到本次运行的 `TunFlowAdmission` 回调。TUN 在响应新的 TCP 握手或将 UDP 数据报入队前，把原始地址和端口传给回调。返回 `false` 会丢弃该包。调用方负责查询 Android 套接字归属并执行策略。普通 `invoke` 调用使用默认的 TUN 行为。
+
+准入 API 位于本地 Xray-core 分支时，使用 `python3 build/main.py android local` 构建 Android 包。
+
 ## geo
 
 ### count

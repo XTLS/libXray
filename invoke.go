@@ -1,6 +1,7 @@
 package libXray
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,14 +24,8 @@ const (
 )
 
 func Invoke(requestJSON string) string {
-	if len(requestJSON) > maxInvokeJSONBytes {
-		return encodeInvokeResponse(nil, errors.New(invokeJSONSizeLimitMessage("request")))
-	}
-	var request LibXrayInvokeRequest
-	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
-		return encodeInvokeResponse(nil, err)
-	}
-	if err := validateAPIVersion(request.APIVersion); err != nil {
+	request, err := decodeInvokeRequest(requestJSON)
+	if err != nil {
 		return encodeInvokeResponse(nil, err)
 	}
 
@@ -52,7 +47,7 @@ func Invoke(requestJSON string) string {
 	case LibXrayMethodTestXray:
 		return invokeTestXray(request.Payload)
 	case LibXrayMethodRunXray:
-		return invokeRunXray(request.Payload)
+		return invokeRunXray(context.Background(), request.Payload)
 	case LibXrayMethodStopXray:
 		return encodeInvokeNoDataResponse(xray.StopXray())
 	case LibXrayMethodXrayVersion:
@@ -63,6 +58,18 @@ func Invoke(requestJSON string) string {
 		return encodeInvokeResponse(nil, errors.New("unknown method"))
 	}
 }
+
+func decodeInvokeRequest(requestJSON string) (LibXrayInvokeRequest, error) {
+	var request LibXrayInvokeRequest
+	if len(requestJSON) > maxInvokeJSONBytes {
+		return request, errors.New(invokeJSONSizeLimitMessage("request"))
+	}
+	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
+		return request, err
+	}
+	return request, validateAPIVersion(request.APIVersion)
+}
+
 func validateAPIVersion(version int) error {
 	if version == LibXrayAPIVersion {
 		return nil
@@ -243,11 +250,11 @@ func invokeTestXray(payload json.RawMessage) string {
 	return encodeInvokeNoDataResponse(err)
 }
 
-func invokeRunXray(payload json.RawMessage) string {
+func invokeRunXray(ctx context.Context, payload json.RawMessage) string {
 	request, err := decodePayload[RunXrayRequest](payload)
 	if err != nil {
 		return encodeInvokeNoDataResponse(err)
 	}
-	err = xray.RunXray(request.XrayJson)
+	err = xray.RunXrayWithContext(ctx, request.XrayJson)
 	return encodeInvokeNoDataResponse(err)
 }

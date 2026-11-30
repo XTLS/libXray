@@ -300,8 +300,8 @@ LibXray.resetDNS();
 
 ### Process finder (per-app routing)
 
-`ConnectivityManager.getConnectionOwnerUid()` is API 30+. On older Android
-libXray falls back to parsing `/proc/net/{tcp,udp}{,6}` in pure Go.
+On Android versions below API 30, libXray tries
+`/proc/net/{tcp,udp}{,6}` before calling the registered finder.
 
 Usage (Java/Kotlin):
 
@@ -315,6 +315,18 @@ ProcessFinder finder = new ProcessFinder() {
 };
 LibXray.registerProcessFinder(finder, Build.VERSION.SDK_INT);
 ```
+
+### Android TUN flow admission
+
+`invokeWithTunFlowAdmission` accepts the same `runXray` request as `invoke`
+and a `TunFlowAdmission` callback bound to that run. The callback receives
+the original TCP or UDP addresses and ports before the TUN stack responds
+to a new TCP handshake or queues a UDP datagram. Returning `false` drops
+that packet. The caller resolves Android socket ownership and applies its
+policy. Ordinary `invoke` calls use the default TUN behavior.
+
+Build the Android artifact with `python3 build/main.py android local` while
+the admission API is available only in the sibling Xray-core checkout.
 
 ## geo
 

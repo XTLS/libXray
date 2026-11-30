@@ -1,6 +1,7 @@
 package xray
 
 import (
+	"context"
 	"errors"
 )
 
@@ -13,7 +14,7 @@ func TestXray(xrayJSON string) error {
 	if coreServer != nil {
 		return errors.New("testXray requires an isolated process without a managed Xray instance")
 	}
-	server, err := newXrayInstance(xrayJSON)
+	server, err := newXrayInstance(context.Background(), xrayJSON)
 	if err != nil {
 		return err
 	}
