@@ -96,8 +96,10 @@ xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port>] [-error-file
 With the default `-set-dns=true`, pass the Xray JSON file and a numeric DNS
 endpoint. The Core selects the VPN uplink automatically. On Linux, each new
 process DNS socket follows the native TUN dialer controller. For a Windows
-system VPN with a SOCKS inbound, the Core selects a physical default route at
-startup and binds outbound and process DNS sockets to that adapter.
+system VPN with a SOCKS inbound, the Core selects the lowest-metric eligible
+default route independently for IPv4 and IPv6 at startup. Outbound and process
+DNS sockets use their family's uplink. Hardware adapters and registered Hyper-V
+host Ethernet ports are eligible.
 
 ```shell
 xray run -config xray.json -dns 8.8.8.8:53
@@ -276,7 +278,7 @@ getXrayState
 getWindowsVpnUplink
 ```
 
-On Windows, `getWindowsVpnUplink` takes an empty payload and returns `{"fingerprint":"..."}`. Compare the opaque value to detect a change of physical VPN uplink. An empty string indicates that no eligible default route exists. Other platforms return an unsupported-platform error.
+On Windows, `getWindowsVpnUplink` takes an empty payload and returns `{"fingerprint":"..."}`. Compare the opaque value to detect changes to either the IPv4 or IPv6 VPN uplink. An empty string indicates that neither family has an eligible default route. Other platforms return an unsupported-platform error.
 
 ## controller
 
@@ -286,14 +288,20 @@ Used to solve the socket protect problem on Android.
 
 ### DNS resolver
 
+Windows and Linux Go callers can call `dns.SetDNS(server)` before starting
+Xray and `dns.ResetDNS()` after stopping it. On Windows, this installs the same
+automatic socket binding used by the desktop Core, including for SOCKS-only
+configurations. On Linux, DNS sockets use the controller installed by Xray's TUN
+inbound.
+
 Android may expose a loopback DNS server to Go's resolver while a VPN is
 active. Call `SetDNS` before `runXray` to make Go use the DNS server selected by
 the VPN configuration and protect the DNS socket from the VPN tunnel. The
 server must be an IP endpoint with a port, such as `8.8.8.8:53` or
 `[2001:4860:4860::8888]:53`.
 
-Call `ResetDNS` after Xray has stopped. These APIs are available only in the
-Android artifact and change the process-wide Go resolver.
+Call `ResetDNS` after Xray has stopped. The Android bindings below change
+the process-wide Go resolver.
 
 ```java
 LibXray.setDNS(controller, "8.8.8.8:53");

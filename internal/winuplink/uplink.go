@@ -1,7 +1,8 @@
 // Package winuplink identifies the underlay used by the Windows system VPN.
 package winuplink
 
-// Adapter holds separate IP Helper interface indices for the two socket families.
+// Adapter holds the default uplink's IP Helper index for each socket family.
+// The indices can refer to different network adapters.
 type Adapter struct {
 	IPv4, IPv6  uint32
 	Fingerprint string

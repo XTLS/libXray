@@ -17,7 +17,7 @@ func run(options runOptions) error {
 		return err
 	}
 	if options.setDNS {
-		if err := setSessionDNS(options.dns); err != nil {
+		if err := dns.SetDNS(options.dns); err != nil {
 			return err
 		}
 		defer dns.ResetDNS()

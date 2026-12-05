@@ -11,15 +11,8 @@ import (
 	"github.com/xtls/xray-core/transport/internet"
 )
 
-// SetDNS routes each new process DNS socket through the same dialer
-// controllers as Xray. Linux registers its TUN controller during Core start.
-func SetDNS(server string) error {
-	resolver, err := resolverWithDialer(server, &net.Dialer{Timeout: resolverTimeout, Control: controlDNSSocket})
-	if err != nil {
-		return err
-	}
-	installDefaultResolver(resolver)
-	return nil
+func newDesktopResolver(server string) (*net.Resolver, error) {
+	return resolverWithDialer(server, &net.Dialer{Timeout: resolverTimeout, Control: controlDNSSocket})
 }
 
 func controlDNSSocket(network, address string, conn syscall.RawConn) error {
@@ -35,9 +28,4 @@ func controlDNSSocket(network, address string, conn syscall.RawConn) error {
 		}
 	}
 	return nil
-}
-
-// ResetDNS restores the resolver that was active before SetDNS.
-func ResetDNS() {
-	restoreDefaultResolver()
 }

@@ -61,7 +61,7 @@ xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port>] [-error-file
 
 默认启用 `-set-dns=true`。传入 Xray JSON 文件和包含端口的 DNS IP 地址后，
 Core 自动选择 VPN 出口。Linux 的每个新进程 DNS socket 都跟随原生 TUN 拨号控制器。
-带 SOCKS 入站的 Windows 系统 VPN 在 Core 启动时选择物理默认路由，将出站和进程 DNS socket 绑定到该网卡。
+带 SOCKS 入站的 Windows 系统 VPN 在 Core 启动时分别为 IPv4、IPv6 选择综合 metric 最低的可用默认路由。出站和进程 DNS socket 使用各自地址族的出口。候选网卡包括硬件网卡和 Hyper-V 登记的宿主机以太网端口。
 
 ```shell
 xray run -config xray.json -dns 8.8.8.8:53
@@ -204,7 +204,7 @@ getXrayState
 getWindowsVpnUplink
 ```
 
-Windows 的 `getWindowsVpnUplink` 接受空 payload，返回 `{"fingerprint":"..."}`。调用方可比较该值以检测 VPN 物理出口变化。没有可用默认路由时返回空字符串，其它平台返回不支持错误。
+Windows 的 `getWindowsVpnUplink` 接受空 payload，返回 `{"fingerprint":"..."}`。IPv4 或 IPv6 的 VPN 出口变化都会反映在指纹中。两个地址族都没有可用默认路由时返回空字符串，其它平台返回不支持错误。
 
 ## controller
 
@@ -212,13 +212,14 @@ Windows 的 `getWindowsVpnUplink` 接受空 payload，返回 `{"fingerprint":"..
 
 ### DNS 解析器
 
+Windows 和 Linux 的 Go 调用方可在启动 Xray 前调用 `dns.SetDNS(server)`，停止后调用 `dns.ResetDNS()`。Windows 会安装与桌面 Core 相同的自动绑卡逻辑，只有 SOCKS 入站时也可直接使用。Linux 的 DNS socket 使用 Xray 的 TUN 入站注册的控制器。
+
 Android VPN 运行时可能会向 Go 解析器提供回环 DNS 地址。请在调用
 `runXray` 前调用 `SetDNS`，让 Go 使用 VPN 配置指定的 DNS，并通过
 `protectFd` 将 DNS socket 排除在 VPN 隧道外。DNS 必须是包含端口的 IP
 地址，例如 `8.8.8.8:53` 或 `[2001:4860:4860::8888]:53`。
 
-Xray 停止后调用 `ResetDNS`。这两个 API 仅存在于 Android 产物中，并会
-修改 Go 进程级默认解析器。
+Xray 停止后调用 `ResetDNS`。以下 Android 接口会修改 Go 进程级默认解析器。
 
 ```java
 LibXray.setDNS(controller, "8.8.8.8:53");

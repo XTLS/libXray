@@ -18,7 +18,7 @@ func TestSetDNSInstallsAndRestoresResolver(t *testing.T) {
 	originalXray := xrayNet.DefaultResolver
 	t.Cleanup(ResetDNS)
 
-	require.NoError(t, SetDNS("8.8.8.8:53"))
+	require.NoError(t, SetDNS("127.0.0.1:53"))
 	require.NotSame(t, original, net.DefaultResolver)
 	require.Same(t, net.DefaultResolver, xrayNet.DefaultResolver)
 	require.True(t, net.DefaultResolver.PreferGo)
@@ -39,13 +39,11 @@ func TestSetDNSRejectsInvalidServerBeforeInstallingResolver(t *testing.T) {
 func TestAutoDNSUsesCurrentControllerForEverySocket(t *testing.T) {
 	saved := internet.Controllers
 	internet.Controllers = nil
-	t.Cleanup(func() {
-		internet.Controllers = saved
-		ResetDNS()
-	})
-	require.NoError(t, SetDNS("192.0.2.12:53"))
+	t.Cleanup(func() { internet.Controllers = saved })
+	resolver, err := newDesktopResolver("192.0.2.12:53")
+	require.NoError(t, err)
 	dial := func() error {
-		conn, err := net.DefaultResolver.Dial(t.Context(), "udp", "127.0.0.1:53")
+		conn, err := resolver.Dial(t.Context(), "udp", "127.0.0.1:53")
 		if conn != nil {
 			conn.Close()
 		}
