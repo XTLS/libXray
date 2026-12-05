@@ -16,13 +16,12 @@ func TestParseRunOptions(t *testing.T) {
 	options, err := parseRunOptions([]string{
 		"run",
 		"-dns", "8.8.8.8:53",
-		"-interface", "Ethernet",
 		"-config", `C:\run\xray.json`,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !options.setDNS || options.dns != "8.8.8.8:53" || options.interfaceName != "Ethernet" || options.configPath != `C:\run\xray.json` {
+	if !options.setDNS || options.dns != "8.8.8.8:53" || options.configPath != `C:\run\xray.json` {
 		t.Fatalf("unexpected options: %#v", options)
 	}
 
@@ -39,7 +38,7 @@ func TestParseRunOptionsSetDNS(t *testing.T) {
 	}{
 		{
 			name: "explicitly enabled",
-			args: []string{"run", "-set-dns=true", "-dns", "8.8.8.8:53", "-interface", "Ethernet", "-config", "xray.json"},
+			args: []string{"run", "-set-dns=true", "-dns", "8.8.8.8:53", "-config", "xray.json"},
 			want: true,
 		},
 		{
@@ -48,7 +47,7 @@ func TestParseRunOptionsSetDNS(t *testing.T) {
 		},
 		{
 			name: "disabled with unused DNS options",
-			args: []string{"run", "-set-dns=false", "-dns", "unused", "-interface", "unused", "-config", "xray.json"},
+			args: []string{"run", "-set-dns=false", "-dns", "unused", "-config", "xray.json"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -68,8 +67,9 @@ func TestParseRunOptionsRejectsInvalidSetDNSOptions(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"enabled without DNS", []string{"run", "-set-dns=true", "-interface", "Ethernet", "-config", "xray.json"}},
-		{"enabled without interface", []string{"run", "-set-dns=true", "-dns", "8.8.8.8:53", "-config", "xray.json"}},
+		{"removed named interface", []string{"run", "-dns", "8.8.8.8:53", "-interface", "Ethernet", "-config", "xray.json"}},
+		{"removed automatic flag", []string{"run", "-dns", "8.8.8.8:53", "-auto-interface", "-config", "xray.json"}},
+		{"enabled without DNS", []string{"run", "-set-dns=true", "-config", "xray.json"}},
 		{"disabled without config", []string{"run", "-set-dns=false"}},
 		{"invalid boolean", []string{"run", "-set-dns=invalid", "-config", "xray.json"}},
 		{"separated boolean value", []string{"run", "-set-dns", "false", "-config", "xray.json"}},
@@ -99,7 +99,7 @@ func TestCommandWithSetDNSDisabledReachesConfigParsing(t *testing.T) {
 		args []string
 	}{
 		{"without DNS options", []string{"run", "-set-dns=false", "-config", path}},
-		{"with unused DNS options", []string{"run", "-set-dns=false", "-dns", "not-an-endpoint", "-interface", "unused-interface", "-config", path}},
+		{"with unused DNS options", []string{"run", "-set-dns=false", "-dns", "not-an-endpoint", "-config", path}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -117,7 +117,7 @@ func TestCommandReportsActualStartupError(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"run", "-dns", "8.8.8.8:53", "-interface", "Ethernet", "-config", "xray.json", "-error-file", path}
+	args := []string{"run", "-dns", "8.8.8.8:53", "-config", "xray.json", "-error-file", path}
 	want := "failed to load geosite: category TEST-MISSING not found"
 	var stdout, stderr bytes.Buffer
 	called := false
@@ -145,7 +145,7 @@ func TestCommandClearsStaleErrorBeforeRun(t *testing.T) {
 	if err := os.WriteFile(path, []byte("previous failure"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"run", "-dns", "8.8.8.8:53", "-interface", "Ethernet", "-config", "xray.json", "-error-file", path}
+	args := []string{"run", "-dns", "8.8.8.8:53", "-config", "xray.json", "-error-file", path}
 	var stdout, stderr bytes.Buffer
 	code := execute(args, func(runOptions) error {
 		data, err := os.ReadFile(path)
@@ -160,7 +160,7 @@ func TestCommandClearsStaleErrorBeforeRun(t *testing.T) {
 }
 
 func TestCommandWithoutErrorFilePreservesStderr(t *testing.T) {
-	args := []string{"run", "-dns", "8.8.8.8:53", "-interface", "Ethernet", "-config", "xray.json"}
+	args := []string{"run", "-dns", "8.8.8.8:53", "-config", "xray.json"}
 	var stdout, stderr bytes.Buffer
 	code := execute(args, func(runOptions) error {
 		return errors.New("actual startup error")
@@ -172,7 +172,7 @@ func TestCommandWithoutErrorFilePreservesStderr(t *testing.T) {
 
 func TestCommandRejectsUnwritableErrorFileBeforeRun(t *testing.T) {
 	path := filepath.Join(commandTestDirectory(t), "missing", "error")
-	args := []string{"run", "-dns", "8.8.8.8:53", "-interface", "Ethernet", "-config", "xray.json", "-error-file", path}
+	args := []string{"run", "-dns", "8.8.8.8:53", "-config", "xray.json", "-error-file", path}
 	var stdout, stderr bytes.Buffer
 	code := execute(args, func(runOptions) error {
 		t.Fatal("run must not start when its error file cannot be prepared")

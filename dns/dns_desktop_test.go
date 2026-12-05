@@ -3,40 +3,22 @@
 package dns
 
 import (
+	"errors"
 	"net"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	xrayNet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/transport/internet"
 )
 
 func TestSetDNSInstallsAndRestoresResolver(t *testing.T) {
-	interfaces, err := net.Interfaces()
-	require.NoError(t, err)
-
-	var interfaceName string
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 {
-			interfaceName = iface.Name
-			break
-		}
-	}
-	if interfaceName == "" {
-		t.Skip("no active non-loopback interface")
-	}
-
 	original := net.DefaultResolver
 	originalXray := xrayNet.DefaultResolver
-	t.Cleanup(func() {
-		resolverMu.Lock()
-		defer resolverMu.Unlock()
-		net.DefaultResolver = original
-		xrayNet.DefaultResolver = originalXray
-		previousResolver = nil
-		previousXrayResolver = nil
-	})
+	t.Cleanup(ResetDNS)
 
-	require.NoError(t, SetDNS("8.8.8.8:53", interfaceName))
+	require.NoError(t, SetDNS("8.8.8.8:53"))
 	require.NotSame(t, original, net.DefaultResolver)
 	require.Same(t, net.DefaultResolver, xrayNet.DefaultResolver)
 	require.True(t, net.DefaultResolver.PreferGo)
@@ -46,25 +28,39 @@ func TestSetDNSInstallsAndRestoresResolver(t *testing.T) {
 	require.Same(t, originalXray, xrayNet.DefaultResolver)
 }
 
-func TestValidateDNSInterface(t *testing.T) {
-	tests := []struct {
-		name    string
-		flags   net.Flags
-		wantErr bool
-	}{
-		{name: "active", flags: net.FlagUp},
-		{name: "inactive", wantErr: true},
-		{name: "loopback", flags: net.FlagUp | net.FlagLoopback, wantErr: true},
-	}
+func TestSetDNSRejectsInvalidServerBeforeInstallingResolver(t *testing.T) {
+	original := net.DefaultResolver
+	originalXray := xrayNet.DefaultResolver
+	require.Error(t, SetDNS("example.com:53"))
+	require.Same(t, original, net.DefaultResolver)
+	require.Same(t, originalXray, xrayNet.DefaultResolver)
+}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			err := validateDNSInterface(&net.Interface{Flags: test.flags})
-			if test.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-		})
+func TestAutoDNSUsesCurrentControllerForEverySocket(t *testing.T) {
+	saved := internet.Controllers
+	internet.Controllers = nil
+	t.Cleanup(func() {
+		internet.Controllers = saved
+		ResetDNS()
+	})
+	require.NoError(t, SetDNS("192.0.2.12:53"))
+	dial := func() error {
+		conn, err := net.DefaultResolver.Dial(t.Context(), "udp", "127.0.0.1:53")
+		if conn != nil {
+			conn.Close()
+		}
+		return err
+	}
+	require.ErrorContains(t, dial(), "uplink controller is unavailable")
+	for _, failure := range []string{"wired", "wireless"} {
+		reason := errors.New(failure)
+		internet.Controllers = []func(string, string, syscall.RawConn) error{
+			func(network, address string, _ syscall.RawConn) error {
+				require.Equal(t, "udp4", network)
+				require.Equal(t, "192.0.2.12:53", address)
+				return reason
+			},
+		}
+		require.ErrorIs(t, dial(), reason)
 	}
 }

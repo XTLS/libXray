@@ -90,24 +90,27 @@ Linux and Windows builds also produce `bin/xray` or `bin/xray.exe`. This
 session Core can protect Go DNS lookups from the VPN route and accepts:
 
 ```shell
-xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port> -interface <name>] [-error-file <path>]
+xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port>] [-error-file <path>]
 ```
 
-The `-config` option is always required and points directly to the Xray JSON
-configuration. `-set-dns` defaults to `true`, preserving existing behavior:
-`-dns` and `-interface` are required, `-dns` must be an IP endpoint, and the
-process resolver is restored after Core shutdown or a startup failure.
+With the default `-set-dns=true`, pass the Xray JSON file and a numeric DNS
+endpoint. The Core selects the VPN uplink automatically. On Linux, each new
+process DNS socket follows the native TUN dialer controller. For a Windows
+system VPN with a SOCKS inbound, the Core selects a physical default route at
+startup and binds outbound and process DNS sockets to that adapter.
 
-Use `-set-dns=false` to skip both `SetDNS` and `ResetDNS` and leave resolver
-management to the Core. In this mode, `-dns` and `-interface` may be omitted;
-if supplied, they are ignored. Use the equals-sign form for this boolean flag:
+```shell
+xray run -config xray.json -dns 8.8.8.8:53
+```
+
+Use `-set-dns=false` to leave resolver and uplink management to Xray and the
+host, for example with Windows native TUN or a local proxy. In this mode
+`-dns` is optional and ignored. Core DNS, TUN routing and WFP settings come
+from the Xray JSON configuration.
 
 ```shell
 xray run -set-dns=false -config xray.json
 ```
-
-This flag controls libXray's process-resolver override only; Core DNS, TUN,
-outbound-interface and WFP settings continue to come from the JSON configuration.
 
 The optional `-error-file` also writes command failures to a UTF-8 file before
 exiting, preserving the same error printed to stderr. The file is cleared before
@@ -270,7 +273,10 @@ runXray
 stopXray
 xrayVersion
 getXrayState
+getWindowsVpnUplink
 ```
+
+On Windows, `getWindowsVpnUplink` takes an empty payload and returns `{"fingerprint":"..."}`. Compare the opaque value to detect a change of physical VPN uplink. An empty string indicates that no eligible default route exists. Other platforms return an unsupported-platform error.
 
 ## controller
 

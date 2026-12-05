@@ -11,11 +11,10 @@ import (
 )
 
 type runOptions struct {
-	setDNS        bool
-	dns           string
-	interfaceName string
-	configPath    string
-	errorFile     string
+	setDNS     bool
+	dns        string
+	configPath string
+	errorFile  string
 }
 
 func parseRunOptions(args []string) (runOptions, error) {
@@ -28,7 +27,6 @@ func parseRunOptions(args []string) (runOptions, error) {
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&options.setDNS, "set-dns", true, "override the process DNS resolver")
 	flags.StringVar(&options.dns, "dns", "", "DNS server IP endpoint")
-	flags.StringVar(&options.interfaceName, "interface", "", "outbound network interface")
 	flags.StringVar(&options.configPath, "config", "", "Xray JSON configuration path")
 	flags.StringVar(&options.errorFile, "error-file", "", "also write command errors to this file")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -40,16 +38,16 @@ func parseRunOptions(args []string) (runOptions, error) {
 	if options.configPath == "" {
 		return options, errors.New("config is required")
 	}
-	if options.setDNS && (options.dns == "" || options.interfaceName == "") {
-		return options, errors.New("dns and interface are required when set-dns is enabled")
+	if options.setDNS && options.dns == "" {
+		return options, errors.New("dns is required when set-dns is enabled")
 	}
 	return options, nil
 }
 
 func execute(args []string, run func(runOptions) error, stdout, stderr io.Writer) int {
 	usage := func() {
-		fmt.Fprintln(stdout, "Usage: xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port> -interface <name>] [-error-file <path>]")
-		fmt.Fprintln(stdout, "SetDNS is enabled by default; -dns and -interface are required unless -set-dns=false.")
+		fmt.Fprintln(stdout, "Usage: xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port>] [-error-file <path>]")
+		fmt.Fprintln(stdout, "With the default -set-dns=true, -dns is required and the VPN uplink is selected automatically.")
 	}
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		usage()

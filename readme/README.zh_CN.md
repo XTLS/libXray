@@ -56,22 +56,23 @@ Linux 和 Windows 构建还会生成 `bin/xray` 或 `bin/xray.exe`。该会话 C
 可保护 Go DNS 查询不被 VPN 路由重新捕获，并接受以下命令：
 
 ```shell
-xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port> -interface <网卡名>] [-error-file <路径>]
+xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port>] [-error-file <路径>]
 ```
 
-`-config` 始终必须提供，直接指向 Xray JSON 配置。`-set-dns` 默认为 `true`，
-保留现有行为：必须提供 `-dns` 和 `-interface`，`-dns` 必须是 IP endpoint；Core
-停止或启动失败后恢复原解析器。
+默认启用 `-set-dns=true`。传入 Xray JSON 文件和包含端口的 DNS IP 地址后，
+Core 自动选择 VPN 出口。Linux 的每个新进程 DNS socket 都跟随原生 TUN 拨号控制器。
+带 SOCKS 入站的 Windows 系统 VPN 在 Core 启动时选择物理默认路由，将出站和进程 DNS socket 绑定到该网卡。
 
-使用 `-set-dns=false` 可同时跳过 `SetDNS` 和 `ResetDNS`，由 Core 管理解析器。
-此时可以省略 `-dns`、`-interface`，即使提供也不会使用。布尔参数使用等号传值：
+```shell
+xray run -config xray.json -dns 8.8.8.8:53
+```
+
+Windows 原生 TUN 或本地代理可使用 `-set-dns=false`，将解析器和出口交给 Xray 与操作系统。
+此时 `-dns` 可省略，传入的值会被忽略。Core 的 DNS、TUN 路由和 WFP 策略由 Xray JSON 配置决定。
 
 ```shell
 xray run -set-dns=false -config xray.json
 ```
-
-该开关仅控制 libXray 的进程解析器覆盖；Core 的 DNS、TUN、出站网卡和 WFP
-设置仍由 JSON 配置决定。
 
 可选的 `-error-file` 将命令失败时打印到 stderr 的原始错误同时写入 UTF-8 文件，
 随后退出。运行前清空文件，成功时保持为空；父目录必须已经存在。通过提权启动 Core
@@ -200,7 +201,10 @@ runXray
 stopXray
 xrayVersion
 getXrayState
+getWindowsVpnUplink
 ```
+
+Windows 的 `getWindowsVpnUplink` 接受空 payload，返回 `{"fingerprint":"..."}`。调用方可比较该值以检测 VPN 物理出口变化。没有可用默认路由时返回空字符串，其它平台返回不支持错误。
 
 ## controller
 

@@ -2,7 +2,6 @@ package dns
 
 import (
 	"context"
-	"errors"
 	"net"
 	"testing"
 
@@ -89,21 +88,6 @@ func TestNewResolverRejectsFailedProtection(t *testing.T) {
 		connection.Close()
 	}
 	require.ErrorIs(t, err, errProtectDNSConnection)
-}
-
-func TestNewProtectedResolverReturnsControlError(t *testing.T) {
-	controlErr := errors.New("bind DNS interface")
-	controlCalled := false
-	resolver, err := newProtectedResolver("127.0.0.1:53", func(string, uintptr) error {
-		controlCalled = true
-		return controlErr
-	})
-	require.NoError(t, err)
-
-	err = preflightResolver(resolver, "127.0.0.1:53")
-
-	require.True(t, controlCalled)
-	require.ErrorIs(t, err, controlErr)
 }
 
 func TestNewResolverValidatesServer(t *testing.T) {
