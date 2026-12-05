@@ -25,7 +25,6 @@ var (
 )
 
 type protectSocket func(fd uintptr) bool
-type controlSocket func(network string, fd uintptr) error
 
 func installDefaultResolver(resolver *net.Resolver) {
 	resolverMu.Lock()
@@ -52,36 +51,28 @@ func restoreDefaultResolver() {
 }
 
 func newResolver(server string, protect protectSocket) (*net.Resolver, error) {
-	var control controlSocket
+	dialer := &net.Dialer{Timeout: resolverTimeout}
 	if protect != nil {
-		control = func(_ string, fd uintptr) error {
-			if !protect(fd) {
+		dialer.Control = func(_, _ string, connection syscall.RawConn) error {
+			var protected bool
+			if err := connection.Control(func(fd uintptr) {
+				protected = protect(fd)
+			}); err != nil {
+				return err
+			}
+			if !protected {
 				return errProtectDNSConnection
 			}
 			return nil
 		}
 	}
-	return newProtectedResolver(server, control)
+	return resolverWithDialer(server, dialer)
 }
 
-func newProtectedResolver(server string, control controlSocket) (*net.Resolver, error) {
+func resolverWithDialer(server string, dialer *net.Dialer) (*net.Resolver, error) {
 	if err := validateServer(server); err != nil {
 		return nil, err
 	}
-
-	dialer := &net.Dialer{Timeout: resolverTimeout}
-	if control != nil {
-		dialer.Control = func(network, _ string, connection syscall.RawConn) error {
-			var controlErr error
-			if err := connection.Control(func(fd uintptr) {
-				controlErr = control(network, fd)
-			}); err != nil {
-				return err
-			}
-			return controlErr
-		}
-	}
-
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -89,14 +80,6 @@ func newProtectedResolver(server string, control controlSocket) (*net.Resolver, 
 			return dialer.DialContext(ctx, network, server)
 		},
 	}, nil
-}
-
-func preflightResolver(resolver *net.Resolver, server string) error {
-	connection, err := resolver.Dial(context.Background(), "udp", server)
-	if err != nil {
-		return err
-	}
-	return connection.Close()
 }
 
 func validateServer(server string) error {

@@ -90,24 +90,29 @@ Linux and Windows builds also produce `bin/xray` or `bin/xray.exe`. This
 session Core can protect Go DNS lookups from the VPN route and accepts:
 
 ```shell
-xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port> -interface <name>] [-error-file <path>]
+xray run -config <xray.json> [-set-dns=true|false] [-dns <IP:port>] [-error-file <path>]
 ```
 
-The `-config` option is always required and points directly to the Xray JSON
-configuration. `-set-dns` defaults to `true`, preserving existing behavior:
-`-dns` and `-interface` are required, `-dns` must be an IP endpoint, and the
-process resolver is restored after Core shutdown or a startup failure.
+With the default `-set-dns=true`, pass the Xray JSON file and a numeric DNS
+endpoint. The Core selects the VPN uplink automatically. On Linux, each new
+process DNS socket follows the native TUN dialer controller. For a Windows
+system VPN with a SOCKS inbound, the Core selects the lowest-metric eligible
+default route independently for IPv4 and IPv6 at startup. Outbound and process
+DNS sockets use their family's uplink. Hardware adapters and registered Hyper-V
+host Ethernet ports are eligible.
 
-Use `-set-dns=false` to skip both `SetDNS` and `ResetDNS` and leave resolver
-management to the Core. In this mode, `-dns` and `-interface` may be omitted;
-if supplied, they are ignored. Use the equals-sign form for this boolean flag:
+```shell
+xray run -config xray.json -dns 8.8.8.8:53
+```
+
+Use `-set-dns=false` to leave resolver and uplink management to Xray and the
+host, for example with Windows native TUN or a local proxy. In this mode
+`-dns` is optional and ignored. Core DNS, TUN routing and WFP settings come
+from the Xray JSON configuration.
 
 ```shell
 xray run -set-dns=false -config xray.json
 ```
-
-This flag controls libXray's process-resolver override only; Core DNS, TUN,
-outbound-interface and WFP settings continue to come from the JSON configuration.
 
 The optional `-error-file` also writes command failures to a UTF-8 file before
 exiting, preserving the same error printed to stderr. The file is cleared before
@@ -270,7 +275,10 @@ runXray
 stopXray
 xrayVersion
 getXrayState
+getWindowsVpnUplink
 ```
+
+On Windows, `getWindowsVpnUplink` takes an empty payload and returns `{"fingerprint":"..."}`. Compare the opaque value to detect changes to either the IPv4 or IPv6 VPN uplink. An empty string indicates that neither family has an eligible default route. Other platforms return an unsupported-platform error.
 
 ## controller
 
@@ -280,14 +288,20 @@ Used to solve the socket protect problem on Android.
 
 ### DNS resolver
 
+Windows and Linux Go callers can call `dns.SetDNS(server)` before starting
+Xray and `dns.ResetDNS()` after stopping it. On Windows, this installs the same
+automatic socket binding used by the desktop Core, including for SOCKS-only
+configurations. On Linux, DNS sockets use the controller installed by Xray's TUN
+inbound.
+
 Android may expose a loopback DNS server to Go's resolver while a VPN is
 active. Call `SetDNS` before `runXray` to make Go use the DNS server selected by
 the VPN configuration and protect the DNS socket from the VPN tunnel. The
 server must be an IP endpoint with a port, such as `8.8.8.8:53` or
 `[2001:4860:4860::8888]:53`.
 
-Call `ResetDNS` after Xray has stopped. These APIs are available only in the
-Android artifact and change the process-wide Go resolver.
+Call `ResetDNS` after Xray has stopped. The Android bindings below change
+the process-wide Go resolver.
 
 ```java
 LibXray.setDNS(controller, "8.8.8.8:53");

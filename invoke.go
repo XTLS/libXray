@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/xtls/libxray/geo"
+	"github.com/xtls/libxray/internal/winuplink"
 	"github.com/xtls/libxray/nodep"
 	"github.com/xtls/libxray/share"
 	"github.com/xtls/libxray/xray"
@@ -35,6 +36,12 @@ func Invoke(requestJSON string) string {
 	}
 
 	switch request.Method {
+	case LibXrayMethodGetWindowsVpnUplink:
+		key, err := winuplink.Fingerprint()
+		if err != nil {
+			return encodeInvokeResponse(nil, err)
+		}
+		return encodeInvokeResponse(GetWindowsVpnUplinkResponse{Fingerprint: key}, nil)
 	case LibXrayMethodGetFreePorts:
 		return invokeGetFreePorts(request.Payload)
 	case LibXrayMethodDecodeSubscriptionText:

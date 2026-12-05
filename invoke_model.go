@@ -10,6 +10,7 @@ type LibXrayMethod string
 const LibXrayAPIVersion = 3
 
 const (
+	LibXrayMethodGetWindowsVpnUplink         LibXrayMethod = "getWindowsVpnUplink"
 	LibXrayMethodGetFreePorts                LibXrayMethod = "getFreePorts"
 	LibXrayMethodDecodeSubscriptionText      LibXrayMethod = "decodeSubscriptionText"
 	LibXrayMethodConvertShareLinksToXrayJson LibXrayMethod = "convertShareLinksToXrayJson"
@@ -28,6 +29,10 @@ type LibXrayInvokeRequest struct {
 	APIVersion int             `json:"apiVersion,omitempty"`
 	Method     LibXrayMethod   `json:"method,omitempty"`
 	Payload    json.RawMessage `json:"payload,omitempty"`
+}
+
+type GetWindowsVpnUplinkResponse struct {
+	Fingerprint string `json:"fingerprint"`
 }
 
 type GetFreePortsRequest struct {

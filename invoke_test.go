@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -782,6 +783,20 @@ func TestInvokeUnknownMethod(t *testing.T) {
 	response := invokeForTest(t, LibXrayMethod("unknown"), nil)
 	if response.Success {
 		t.Fatal("unknown method should fail")
+	}
+}
+
+func TestWindowsVpnUplinkResponse(t *testing.T) {
+	r := invokeForTest(t, LibXrayMethodGetWindowsVpnUplink, nil)
+	if runtime.GOOS != "windows" {
+		if r.Success || r.Err == "" {
+			t.Fatalf("unexpected non-Windows response: %+v", r)
+		}
+		return
+	}
+	var data GetWindowsVpnUplinkResponse
+	if !r.Success || json.Unmarshal(r.Data, &data) != nil || (data.Fingerprint != "" && len(data.Fingerprint) != 64) {
+		t.Fatalf("unexpected Windows response: %+v", r)
 	}
 }
 

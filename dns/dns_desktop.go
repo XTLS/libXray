@@ -5,43 +5,27 @@ package dns
 import (
 	"errors"
 	"net"
+	"slices"
+	"syscall"
+
+	"github.com/xtls/xray-core/transport/internet"
 )
 
-// SetDNS installs a process-wide resolver bound to interfaceName.
-func SetDNS(server, interfaceName string) error {
-	if interfaceName == "" {
-		return errors.New("dns interface is required")
-	}
-	iface, err := net.InterfaceByName(interfaceName)
-	if err != nil {
-		return err
-	}
-	if err := validateDNSInterface(iface); err != nil {
-		return err
-	}
-
-	resolver, err := newProtectedResolver(server, func(network string, fd uintptr) error {
-		return bindDNSInterface(network, fd, iface)
-	})
-	if err != nil {
-		return err
-	}
-	if err := preflightResolver(resolver, server); err != nil {
-		return err
-	}
-
-	installDefaultResolver(resolver)
-	return nil
+func newDesktopResolver(server string) (*net.Resolver, error) {
+	return resolverWithDialer(server, &net.Dialer{Timeout: resolverTimeout, Control: controlDNSSocket})
 }
 
-func validateDNSInterface(iface *net.Interface) error {
-	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-		return errors.New("dns interface must be an active non-loopback interface")
+func controlDNSSocket(network, address string, conn syscall.RawConn) error {
+	internet.ControllersLock.Lock()
+	controllers := slices.Clone(internet.Controllers)
+	internet.ControllersLock.Unlock()
+	if len(controllers) == 0 {
+		return errors.New("VPN uplink controller is unavailable")
+	}
+	for _, control := range controllers {
+		if err := control(network, address, conn); err != nil {
+			return err
+		}
 	}
 	return nil
-}
-
-// ResetDNS restores the resolver that was active before SetDNS.
-func ResetDNS() {
-	restoreDefaultResolver()
 }

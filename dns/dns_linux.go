@@ -2,16 +2,15 @@
 
 package dns
 
-import (
-	"fmt"
-	"net"
-
-	"golang.org/x/sys/unix"
-)
-
-func bindDNSInterface(network string, fd uintptr, iface *net.Interface) error {
-	if err := unix.BindToDevice(int(fd), iface.Name); err != nil {
-		return fmt.Errorf("bind DNS %s socket to interface %q: %w", network, iface.Name, err)
+// SetDNS routes process DNS sockets through the TUN controller registered at Core startup.
+func SetDNS(server string) error {
+	resolver, err := newDesktopResolver(server)
+	if err != nil {
+		return err
 	}
+	installDefaultResolver(resolver)
 	return nil
 }
+
+// ResetDNS restores the resolver that was active before SetDNS.
+func ResetDNS() { restoreDefaultResolver() }
