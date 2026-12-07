@@ -36,9 +36,11 @@ var (
 // the config was built and before the instance starts, so no runXray, testXray
 // or pingBatch call is running while the process-wide dialer is replaced.
 // Dial goroutines of an earlier, closed instance are not excluded: an outbound
-// of a finished pingBatch can still be retrying a dial. Hosts therefore enable
-// tracking on the process's first runXray, before any pingBatch. Tracking then
-// stays enabled for the life of the process.
+// of a stopped runXray or a finished pingBatch can still be retrying a dial, and
+// the VLESS reverse monitor of a config checked by testXray starts dialing after
+// the check. Hosts therefore enable tracking on the process's first runXray,
+// before any testXray or pingBatch. Tracking then stays enabled for the life of
+// the process.
 func enableConnTrackingFromEnv() {
 	if enabled, _ := strconv.ParseBool(os.Getenv(ConnTrackEnv)); !enabled {
 		return

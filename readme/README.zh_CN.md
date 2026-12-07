@@ -207,9 +207,9 @@ resetConnections
 
 Windows 的 `getWindowsVpnUplink` 接受空 payload，返回 `{"fingerprint":"..."}`。IPv4 或 IPv6 的 VPN 出口变化都会反映在指纹中。两个地址族都没有可用默认路由时返回空字符串，其它平台返回不支持错误。
 
-`resetConnections` 关闭出站 TCP 连接，让使用这些连接的传输层重新拨号，例如设备网络变化后。它需要连接跟踪：在 `runXray` 前于 Xray 配置根 `env` 对象写入 `"libxray.conntrack": "true"`。这次启动会把 Xray-core 进程级系统拨号器替换为记录 TCP 连接的拨号器，连接本身不被包装，拨号控制器仍然生效。此后 Xray-core 的 `RegisterDialerController` 仍会添加控制器但返回错误，Windows 上的 `dns.SetDNS` 会因该错误失败。只应在首次 `runXray` 后不再注册控制器的宿主上开启跟踪。跟踪此后在整个进程内保持开启。应在进程第一次 `runXray` 时、同一进程的任何 `pingBatch` 之前开启：拨号器替换不加锁，已结束的批量测速留下的拨号 goroutine 可能仍在运行。未开启时，该方法返回未启用错误。
+`resetConnections` 关闭出站 TCP 连接，让使用这些连接的传输层重新拨号，例如设备网络变化后。它需要连接跟踪：在 `runXray` 前于 Xray 配置根 `env` 对象写入 `"libxray.conntrack": "true"`。这次启动会把 Xray-core 进程级系统拨号器替换为记录 TCP 连接的拨号器，连接本身不被包装，拨号控制器仍然生效。从这次启动起（包括启动过程中），Xray-core 的 `RegisterDialerController` 仍会添加控制器但返回错误。设置了 `autoOutboundsInterface` 的 Xray-core TUN 入站会忽略该错误，其控制器仍然生效；但 Windows 上的 `dns.SetDNS` 会因该错误失败。只应在自身代码于首次 `runXray` 后不再注册控制器的宿主上开启跟踪。跟踪此后在整个进程内保持开启。应在进程第一次 `runXray` 时、同一进程的任何 `testXray` 或 `pingBatch` 之前开启：Xray-core 替换拨号器时不与进行中的拨号同步，拨号 goroutine 可能比其实例存活更久，例如用 `stopXray` 停止的实例、已结束的批量测速，或 `testXray` 之后 VLESS reverse 监视任务留下的 goroutine。未开启时，该方法返回未启用错误。
 
-payload `{"keepLocalAddrs":["192.0.2.10","2001:db8::10"]}` 保留本地地址在列表中的连接；空 payload 关闭全部已跟踪连接。回环连接始终保留。连接以 `SO_LINGER` 0 关闭，正在进行的 TCP 拨号会被取消并重试一次。UDP 不被跟踪。返回 `{"closed":1,"kept":0,"canceled":0}`。
+payload `{"keepLocalAddrs":["192.0.2.10","2001:db8::10"]}` 保留本地地址在列表中的连接；空 payload 关闭全部已跟踪连接。回环连接始终保留。连接以 `SO_LINGER` 0 关闭，正在进行的 TCP 拨号会被取消并重试一次。UDP 不被跟踪。成功时 `data` 包含三个计数：`closed` 为已关闭的跟踪连接数，`kept` 为保留的跟踪连接数，`canceled` 为被取消的拨号数，例如 `{"closed":2,"kept":0,"canceled":0}`。
 
 ## controller
 
