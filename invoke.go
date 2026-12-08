@@ -66,6 +66,8 @@ func Invoke(requestJSON string) string {
 		return encodeInvokeResponse(&XrayVersionResponse{Version: xray.XrayVersion()}, nil)
 	case LibXrayMethodGetXrayState:
 		return encodeInvokeResponse(&GetXrayStateResponse{Running: xray.GetXrayState()}, nil)
+	case LibXrayMethodResetConnections:
+		return invokeResetConnections(request.Payload)
 	default:
 		return encodeInvokeResponse(nil, errors.New("unknown method"))
 	}
@@ -257,4 +259,20 @@ func invokeRunXray(payload json.RawMessage) string {
 	}
 	err = xray.RunXray(request.XrayJson)
 	return encodeInvokeNoDataResponse(err)
+}
+
+func invokeResetConnections(payload json.RawMessage) string {
+	request, err := decodePayload[ResetConnectionsRequest](payload)
+	if err != nil {
+		return encodeInvokeResponse(nil, err)
+	}
+	result, err := xray.ResetConnections(request.KeepLocalAddrs)
+	if err != nil {
+		return encodeInvokeResponse(nil, err)
+	}
+	return encodeInvokeResponse(&ResetConnectionsResponse{
+		Closed:   result.Closed,
+		Kept:     result.Kept,
+		Canceled: result.Canceled,
+	}, nil)
 }

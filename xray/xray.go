@@ -45,6 +45,8 @@ func RunXray(xrayJSON string) error {
 	if err != nil {
 		return err
 	}
+	// The config env was applied while building; nothing dials before Start.
+	enableConnTrackingFromEnv()
 	if err = server.Start(); err != nil {
 		_ = server.Close()
 		return err

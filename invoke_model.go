@@ -23,6 +23,7 @@ const (
 	LibXrayMethodStopXray                    LibXrayMethod = "stopXray"
 	LibXrayMethodXrayVersion                 LibXrayMethod = "xrayVersion"
 	LibXrayMethodGetXrayState                LibXrayMethod = "getXrayState"
+	LibXrayMethodResetConnections            LibXrayMethod = "resetConnections"
 )
 
 type LibXrayInvokeRequest struct {
@@ -128,4 +129,14 @@ type XrayVersionResponse struct {
 
 type GetXrayStateResponse struct {
 	Running bool `json:"running"`
+}
+
+type ResetConnectionsRequest struct {
+	KeepLocalAddrs []string `json:"keepLocalAddrs,omitempty"`
+}
+
+type ResetConnectionsResponse struct {
+	Closed   int `json:"closed"`
+	Kept     int `json:"kept"`
+	Canceled int `json:"canceled"`
 }

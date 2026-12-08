@@ -912,3 +912,56 @@ func xrayStopForTest(t *testing.T) {
 		t.Fatalf("StopXray failed: %s", response.Err)
 	}
 }
+
+func TestInvokeResetConnections(t *testing.T) {
+	response := invokeRawForTest(t, `{"apiVersion":3,"method":"resetConnections","payload":{"keepLocalAddrs":["192.168.1.300"]}}`)
+	if response.Success || string(response.Data) != "null" || !strings.Contains(response.Err, "keepLocalAddrs") {
+		t.Fatalf("invalid address response = %+v", response)
+	}
+	response = invokeRawForTest(t, `{"apiVersion":3,"method":"resetConnections","payload":"invalid"}`)
+	if response.Success || string(response.Data) != "null" {
+		t.Fatalf("invalid payload response = %+v", response)
+	}
+
+	const key = "libxray.conntrack"
+	t.Setenv(key, "")
+	response = invokeForTest(t, LibXrayMethodResetConnections, nil)
+	enabled := response.Success
+	if !enabled && (string(response.Data) != "null" || !strings.Contains(response.Err, "disabled")) {
+		t.Fatalf("disabled response = %+v", response)
+	}
+
+	rawConfig, err := json.Marshal(testXrayConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(rawConfig, &config); err != nil {
+		t.Fatal(err)
+	}
+	config["env"] = map[string]string{key: "true"}
+	xrayJSON, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = invokeForTest(t, LibXrayMethodRunXray, RunXrayRequest{XrayJson: string(xrayJSON)})
+	defer xrayStopForTest(t)
+	if !response.Success {
+		t.Fatalf("RunXray failed: %s", response.Err)
+	}
+
+	response = invokeForTest(t, LibXrayMethodResetConnections, ResetConnectionsRequest{KeepLocalAddrs: []string{"198.51.100.7", "2001:db8::5"}})
+	if !response.Success {
+		t.Fatalf("resetConnections failed: %s", response.Err)
+	}
+	data := decodeDataObject[map[string]json.RawMessage](t, response)
+	for _, field := range []string{"closed", "kept", "canceled"} {
+		var count int
+		if err := json.Unmarshal(data[field], &count); err != nil || count < 0 {
+			t.Fatalf("field %q = %s", field, data[field])
+		}
+	}
+	if len(data) != 3 {
+		t.Fatalf("data = %s", response.Data)
+	}
+}
