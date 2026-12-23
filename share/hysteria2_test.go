@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/infra/conf"
-	"github.com/xtls/xray-core/transport/internet/finalmask"
+	"github.com/xtls/xray-core/transport/internet"
 )
 
 func TestHysteria2ImportAndRoundTrip(t *testing.T) {
@@ -168,6 +168,20 @@ func TestHysteria2ExportRejectsUnrepresentableSecurityAndMasks(t *testing.T) {
 		_, err = shareLink(config.OutboundConfigs[0])
 		require.Error(t, err)
 	}
+
+	for _, rawSettings := range []string{
+		`{"version":2,"port":443}`,
+		`{"version":2,"address":null,"port":443}`,
+		`{"version":2,"address":"","port":443}`,
+		`{"version":2,"address":"   ","port":443}`,
+	} {
+		config, err := convertShareLinksForTest("hy2://auth@host?sni=host")
+		require.NoError(t, err)
+		raw := json.RawMessage(rawSettings)
+		config.OutboundConfigs[0].Settings = &raw
+		_, err = shareLink(config.OutboundConfigs[0])
+		require.Error(t, err)
+	}
 }
 
 // Exercise packet replies, not just mask construction: the remote-only hopping
@@ -195,11 +209,7 @@ func TestHysteria2PortHoppingReceivesAfterHop(t *testing.T) {
 	mask := config.OutboundConfigs[0].StreamSetting.FinalMask.Udp[0]
 	built, err := mask.Build(false)
 	require.NoError(t, err)
-	manager := finalmask.NewFinalMask(nil, []finalmask.UDPMask{built.(finalmask.UDPMask)}, nil, nil,
-		func(context.Context, xnet.Destination) (net.PacketConn, net.Addr, error) {
-			raw, err := net.ListenPacket("udp", "127.0.0.1:0")
-			return raw, server.LocalAddr(), err
-		}, nil)
+	manager := internet.NewFinalMask(nil, []internet.UDPMask{built.(internet.UDPMask)}, nil)
 	dest := xnet.UDPDestination(xnet.IPAddress(net.IPv4(127, 0, 0, 1)), xnet.Port(port))
 	conn, err := manager.DialUDP(context.Background(), dest)
 	require.NoError(t, err)

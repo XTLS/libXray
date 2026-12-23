@@ -9,11 +9,13 @@ import (
 	"github.com/xtls/libxray/memory"
 	"github.com/xtls/xray-core/core"
 	_ "github.com/xtls/xray-core/main/distro/all"
+	"github.com/xtls/xray-core/proxy/tun"
 )
 
 var (
-	coreServerMu sync.Mutex
-	coreServer   *core.Instance
+	coreServerMu     sync.Mutex
+	coreServer       *core.Instance
+	tunFlowAdmission tun.FlowAdmission
 )
 
 var ErrAlreadyRunning = errors.New("xray is already running")
@@ -32,6 +34,30 @@ func newXrayInstance(xrayJSON string) (*core.Instance, error) {
 	return server, nil
 }
 
+func applyTunFlowAdmission(server *core.Instance, admit tun.FlowAdmission) {
+	if server == nil || server.Inbound == nil {
+		return
+	}
+	for _, handler := range server.Inbound.ListHandlers(server.Ctx) {
+		if tunHandler, ok := handler.Proxy.(*tun.Handler); ok {
+			tunHandler.SetFlowAdmission(admit)
+		}
+	}
+}
+
+func attachTunFlowAdmissionLocked(server *core.Instance) {
+	if tunFlowAdmission != nil {
+		applyTunFlowAdmission(server, tunFlowAdmission)
+	}
+}
+
+func setTunFlowAdmission(admit tun.FlowAdmission) {
+	coreServerMu.Lock()
+	defer coreServerMu.Unlock()
+	tunFlowAdmission = admit
+	applyTunFlowAdmission(coreServer, admit)
+}
+
 // Run Xray instance.
 // xrayJSON is the serialized Xray JSON configuration.
 func RunXray(xrayJSON string) error {
@@ -45,6 +71,7 @@ func RunXray(xrayJSON string) error {
 	if err != nil {
 		return err
 	}
+	attachTunFlowAdmissionLocked(server)
 	// The config env was applied while building; nothing dials before Start.
 	enableConnTrackingFromEnv()
 	if err = server.Start(); err != nil {

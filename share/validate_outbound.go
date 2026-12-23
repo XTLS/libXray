@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
+	_ "github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf"
 )
 

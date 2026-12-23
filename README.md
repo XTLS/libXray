@@ -40,7 +40,7 @@ Compile script. It is recommended to always use this script to compile libXray. 
 
 depends on git and go.
 
-By default, the build script does not clone [Xray-core](https://github.com/XTLS/Xray-core). It uses Go modules and pins Xray-core to release tag `v26.11.9` through its pseudo-version.
+By default, the build script does not clone [Xray-core](https://github.com/XTLS/Xray-core). It uses Go modules and pins Xray-core to release tag `v26.12.22` through its pseudo-version.
 Pass the optional `local` argument to use an existing local checkout at `../Xray-core` through a Go module `replace`.
 
 ### Usage
@@ -333,6 +333,34 @@ ProcessFinder finder = new ProcessFinder() {
     }
 };
 LibXray.registerProcessFinder(finder, Build.VERSION.SDK_INT);
+```
+
+### Android TUN flow admission
+
+`setTunFlowAdmission` installs a `TunFlowAdmission` callback for incoming TUN
+flows. Pass `null` to clear it. The callback is attached to every TUN inbound
+handler before `start` on subsequent `runXray` calls and updated immediately
+on a currently running managed instance.
+
+When a new TCP or UDP flow enters TUN, `admit` receives the protocol (`"tcp"`
+or `"udp"`) and numeric source/destination IP addresses and ports before
+routing. Returning `false` closes the flow before routing or DNS dispatch,
+preventing outbound traffic. The caller resolves Android socket ownership and
+applies its policy. Ordinary `invoke` calls continue to be used for `runXray`.
+
+```java
+TunFlowAdmission admission = new TunFlowAdmission() {
+    @Override
+    public boolean admit(String network, String srcIP, long srcPort,
+                         String destIP, long destPort) {
+        return true; // return false to close the flow before routing
+    }
+};
+LibXray.setTunFlowAdmission(admission);
+LibXray.invoke(runXrayRequest);
+
+// Later, to clear:
+LibXray.setTunFlowAdmission(null);
 ```
 
 ## geo

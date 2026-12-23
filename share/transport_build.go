@@ -71,7 +71,7 @@ func buildStreamFromTransportFields(t shareTransportFields) (*conf.StreamConfig,
 			}
 			header := XrayRawSettingsHeader{Type: t.HeaderType, Request: &request}
 			rawSettings := &conf.TCPConfig{}
-			headerRawMessage, err := convertJsonToRawMessage(header)
+			headerRawMessage, err := marshalRawObjectOmitNull(header)
 			if err != nil {
 				return nil, err
 			}

@@ -7,6 +7,7 @@ import (
 
 	c "github.com/xtls/libxray/controller"
 	"github.com/xtls/libxray/dns"
+	"github.com/xtls/libxray/xray"
 )
 
 type DialerController interface {
@@ -34,6 +35,25 @@ func ResetDNS() {
 type ProcessFinder interface {
 	// FindProcessByConnection -> returns UID owning the connection, or -1.
 	FindProcessByConnection(network, srcIP string, srcPort int, destIP string, destPort int) int
+}
+
+// TunFlowAdmission decides whether an incoming TUN flow may be dispatched.
+// Returning false closes the flow before routing.
+type TunFlowAdmission interface {
+	// Admit receives the protocol ("tcp" or "udp") and numeric IP endpoints.
+	Admit(network, srcIP string, srcPort int, destIP string, destPort int) bool
+}
+
+// SetTunFlowAdmission sets the admission callback for incoming TUN flows.
+// Pass nil to clear it. The callback is applied before Start on future
+// runXray calls and updated immediately on any currently running managed
+// instance.
+func SetTunFlowAdmission(admission TunFlowAdmission) {
+	if admission == nil {
+		xray.SetTunFlowAdmission(nil)
+		return
+	}
+	xray.SetTunFlowAdmission(adaptTunFlowAdmission(admission.Admit))
 }
 
 func RegisterDialerController(controller DialerController) {

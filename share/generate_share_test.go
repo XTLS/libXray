@@ -128,6 +128,17 @@ func TestConvertXrayJsonToShareLinks_Errors(t *testing.T) {
 	}`))
 	require.Error(t, err)
 
+	for _, outbound := range []string{
+		`{"protocol": "shadowsocks", "settings": {"port": 8388, "method": "aes-128-gcm", "password": "pw"}}`,
+		`{"protocol": "shadowsocks", "settings": {"address": null, "port": 8388, "method": "aes-128-gcm", "password": "pw"}}`,
+		`{"protocol": "shadowsocks", "settings": {"address": "", "port": 8388, "method": "aes-128-gcm", "password": "pw"}}`,
+		`{"protocol": "shadowsocks", "settings": {"address": "   ", "port": 8388, "method": "aes-128-gcm", "password": "pw"}}`,
+		`{"protocol": "vless", "settings": {"address": null, "port": 443, "id": "b831381d-6324-4d53-ad4f-8cda48b30811"}}`,
+	} {
+		_, err = ConvertXrayJsonToShareLinks([]byte(`{"outbounds": [` + outbound + `]}`))
+		require.Error(t, err)
+	}
+
 	_, err = ConvertXrayJsonToShareLinks([]byte(`{
 		"outbounds": [{"protocol": "freedom", "tag": "direct"}]
 	}`))

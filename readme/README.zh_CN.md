@@ -16,7 +16,7 @@
 
 依赖 git 和 go。
 
-默认情况下，编译脚本不会 clone [Xray-core](https://github.com/XTLS/Xray-core)，而是通过 Go modules 的 pseudo-version 将 Xray-core 固定到发布版本 `v26.11.9`。
+默认情况下，编译脚本不会 clone [Xray-core](https://github.com/XTLS/Xray-core)，而是通过 Go modules 的 pseudo-version 将 Xray-core 固定到发布版本 `v26.12.22`。
 传入可选参数 `local` 时，会通过 Go module `replace` 改用已有的本地仓库 `../Xray-core`。
 
 ### 使用方式
@@ -233,6 +233,27 @@ LibXray.invoke(runXrayRequest);
 // 稍后停止 Core 时：
 LibXray.invoke(stopXrayRequest);
 LibXray.resetDNS();
+```
+
+### Android TUN 流量准入
+
+`setTunFlowAdmission` 为进入 TUN 的流量设置 `TunFlowAdmission` 回调，传入 `null` 可清除。回调会在后续 `runXray` 启动 Core 之前自动挂载到每个 TUN 入站处理器，若已有受管实例正在运行也会立即生效。
+
+新的 TCP 或 UDP 流量进入 TUN 时，`admit` 会在路由分发前收到协议（`"tcp"` 或 `"udp"`）及数值形式的源/目标 IP 和端口。返回 `false` 会在路由与 DNS 分发前关闭该连接，避免产生出站流量。调用方负责查询 Android 套接字归属并执行策略，启动 Core 仍使用标准 `invoke` 调用。
+
+```java
+TunFlowAdmission admission = new TunFlowAdmission() {
+    @Override
+    public boolean admit(String network, String srcIP, long srcPort,
+                         String destIP, long destPort) {
+        return true; // 返回 false 可在路由前直接关闭该连接
+    }
+};
+LibXray.setTunFlowAdmission(admission);
+LibXray.invoke(runXrayRequest);
+
+// 稍后清除时：
+LibXray.setTunFlowAdmission(null);
 ```
 
 ## geo
