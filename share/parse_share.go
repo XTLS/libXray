@@ -112,7 +112,7 @@ func (proxy xrayShareLink) shadowsocksOutbound() (*conf.OutboundDetourConfig, er
 	settings.Cipher = cipher
 	settings.Password = password
 
-	settingsRawMessage, err := convertJsonToRawMessage(settings)
+	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (proxy xrayShareLink) vmessOutbound() (*conf.OutboundDetourConfig, error) {
 		settings.Security = security
 	}
 
-	settingsRawMessage, err := convertJsonToRawMessage(settings)
+	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func (proxy xrayShareLink) vlessOutbound() (*conf.OutboundDetourConfig, error) {
 		settings.Encryption = "none"
 	}
 
-	settingsRawMessage, err := convertJsonToRawMessage(settings)
+	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +257,7 @@ func (proxy xrayShareLink) socksOutbound() (*conf.OutboundDetourConfig, error) {
 		settings.Password = pwConfig[1]
 	}
 
-	settingsRawMessage, err := convertJsonToRawMessage(settings)
+	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,7 @@ func (proxy xrayShareLink) trojanOutbound() (*conf.OutboundDetourConfig, error) 
 	}
 	settings.Password = password
 
-	settingsRawMessage, err := convertJsonToRawMessage(settings)
+	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
 	if err != nil {
 		return nil, err
 	}

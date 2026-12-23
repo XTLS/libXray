@@ -106,7 +106,7 @@ func decodeOutboundSettings[T any](
 }
 
 func outboundHostPort(protocol string, address conf.Address, port uint16) (string, error) {
-	if address.Address == nil {
+	if isMissingAddress(address) {
 		return "", fmt.Errorf("missing %s outbound address", protocol)
 	}
 	return fmt.Sprintf("%s:%d", address, port), nil

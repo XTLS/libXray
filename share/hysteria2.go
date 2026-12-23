@@ -114,7 +114,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 			}
 		}
 	}
-	settings, err := convertJsonToRawMessage(&conf.HysteriaClientConfig{
+	settings, err := marshalRawObjectOmitNull(&conf.HysteriaClientConfig{
 		Version: 2, Address: parseAddress(link.Hostname()), Port: uint16(ports.Range[0].From),
 	})
 	if err != nil {
@@ -140,7 +140,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 		if obfs != "salamander" || len(password) < 4 {
 			return nil, errHysteria2Link
 		}
-		raw, err := convertJsonToRawMessage(&conf.Salamander{Password: password})
+		raw, err := marshalRawObjectOmitNull(&conf.Salamander{Password: password})
 		if err != nil {
 			return nil, err
 		}
@@ -156,7 +156,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 				return nil, errHysteria2Link
 			}
 		}
-		raw, err := convertJsonToRawMessage(&conf.UDPHop{
+		raw, err := marshalRawObjectOmitNull(&conf.UDPHop{
 			Mode: "intervalLocal,intervalRemote", RemotePorts: ports,
 			Interval: conf.Int32Range{Left: int32(interval), Right: int32(interval), From: int32(interval), To: int32(interval)},
 		})
@@ -187,7 +187,7 @@ func hysteria2ShareLink(outbound conf.OutboundDetourConfig) (*url.URL, error) {
 		return nil, err
 	}
 	stream := outbound.StreamSetting
-	if settings.Version != 2 || settings.Address.Address == nil || settings.Port == 0 || stream == nil ||
+	if settings.Version != 2 || isMissingAddress(settings.Address) || settings.Port == 0 || stream == nil ||
 		stream.Security != "tls" || stream.HysteriaSettings == nil || stream.HysteriaSettings.Version != 2 {
 		return nil, errHysteria2Link
 	}

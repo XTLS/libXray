@@ -3,6 +3,7 @@ package share
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/infra/conf"
@@ -40,7 +41,14 @@ func parseAddress(addr string) conf.Address {
 	return conf.Address{Address: net.ParseAddress(addr)}
 }
 
-func convertJsonToRawMessage(v any) (json.RawMessage, error) {
+func isMissingAddress(address conf.Address) bool {
+	return address.Address == nil || strings.TrimSpace(address.String()) == ""
+}
+
+// marshalRawObjectOmitNull marshals v to JSON and drops top-level null keys
+// from object payloads so Xray-core's non-omitempty legacy fields (such as
+// LegacyVnext / LegacyServers) do not emit explicit nulls that fail Build.
+func marshalRawObjectOmitNull(v any) (json.RawMessage, error) {
 	vBytes, err := json.Marshal(v)
 	if err != nil {
 		return nil, err

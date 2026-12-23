@@ -168,6 +168,20 @@ func TestHysteria2ExportRejectsUnrepresentableSecurityAndMasks(t *testing.T) {
 		_, err = shareLink(config.OutboundConfigs[0])
 		require.Error(t, err)
 	}
+
+	for _, rawSettings := range []string{
+		`{"version":2,"port":443}`,
+		`{"version":2,"address":null,"port":443}`,
+		`{"version":2,"address":"","port":443}`,
+		`{"version":2,"address":"   ","port":443}`,
+	} {
+		config, err := convertShareLinksForTest("hy2://auth@host?sni=host")
+		require.NoError(t, err)
+		raw := json.RawMessage(rawSettings)
+		config.OutboundConfigs[0].Settings = &raw
+		_, err = shareLink(config.OutboundConfigs[0])
+		require.Error(t, err)
+	}
 }
 
 // Exercise packet replies, not just mask construction: the remote-only hopping
