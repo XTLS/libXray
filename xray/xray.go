@@ -45,11 +45,13 @@ func applyTunFlowAdmission(server *core.Instance, admit tun.FlowAdmission) {
 	}
 }
 
-// SetTunFlowAdmission sets the admission callback for incoming TUN flows.
-// Pass nil to clear it. The callback is applied to every TUN inbound handler
-// before Start on future RunXray calls and updated immediately on any
-// currently running managed instance.
-func SetTunFlowAdmission(admit tun.FlowAdmission) {
+func attachTunFlowAdmissionLocked(server *core.Instance) {
+	if tunFlowAdmission != nil {
+		applyTunFlowAdmission(server, tunFlowAdmission)
+	}
+}
+
+func setTunFlowAdmission(admit tun.FlowAdmission) {
 	coreServerMu.Lock()
 	defer coreServerMu.Unlock()
 	tunFlowAdmission = admit
@@ -69,9 +71,7 @@ func RunXray(xrayJSON string) error {
 	if err != nil {
 		return err
 	}
-	if tunFlowAdmission != nil {
-		applyTunFlowAdmission(server, tunFlowAdmission)
-	}
+	attachTunFlowAdmissionLocked(server)
 	// The config env was applied while building; nothing dials before Start.
 	enableConnTrackingFromEnv()
 	if err = server.Start(); err != nil {

@@ -319,8 +319,8 @@ LibXray.resetDNS();
 
 ### Process finder (per-app routing)
 
-On Android versions below API 30, libXray tries
-`/proc/net/{tcp,udp}{,6}` before calling the registered finder.
+`ConnectivityManager.getConnectionOwnerUid()` is API 30+. On older Android
+libXray falls back to parsing `/proc/net/{tcp,udp}{,6}` in pure Go.
 
 Usage (Java/Kotlin):
 

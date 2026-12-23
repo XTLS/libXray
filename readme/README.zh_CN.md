@@ -242,6 +242,13 @@ LibXray.resetDNS();
 新的 TCP 或 UDP 流量进入 TUN 时，`admit` 会在路由分发前收到协议（`"tcp"` 或 `"udp"`）及数值形式的源/目标 IP 和端口。返回 `false` 会在路由与 DNS 分发前关闭该连接，避免产生出站流量。调用方负责查询 Android 套接字归属并执行策略，启动 Core 仍使用标准 `invoke` 调用。
 
 ```java
+TunFlowAdmission admission = new TunFlowAdmission() {
+    @Override
+    public boolean admit(String network, String srcIP, long srcPort,
+                         String destIP, long destPort) {
+        return true; // 返回 false 可在路由前直接关闭该连接
+    }
+};
 LibXray.setTunFlowAdmission(admission);
 LibXray.invoke(runXrayRequest);
 

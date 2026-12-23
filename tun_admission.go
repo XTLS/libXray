@@ -26,6 +26,9 @@ func adaptTunFlowAdmission(
 		if network == xnet.Network_Unknown {
 			network = source.Network
 		}
+		if network != xnet.Network_TCP && network != xnet.Network_UDP {
+			return false
+		}
 		return admit(network.SystemString(), srcIP, int(source.Port), dstIP, int(destination.Port))
 	}
 }

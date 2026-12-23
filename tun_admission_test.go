@@ -96,6 +96,18 @@ func TestAdaptTunFlowAdmission(t *testing.T) {
 	) {
 		t.Fatal("expected nil destination address to be rejected")
 	}
+	if admit(
+		xnet.Destination{Address: xnet.IPAddress(net.IPv4(198, 18, 0, 1)), Port: 49152},
+		xnet.Destination{Address: xnet.IPAddress(net.IPv4(192, 0, 2, 1)), Port: 443},
+	) {
+		t.Fatal("expected unknown network to be rejected")
+	}
+	if admit(
+		xnet.Destination{Network: xnet.Network_UNIX, Address: xnet.IPAddress(net.IPv4(198, 18, 0, 1)), Port: 49152},
+		xnet.Destination{Network: xnet.Network_UNIX, Address: xnet.IPAddress(net.IPv4(192, 0, 2, 1)), Port: 443},
+	) {
+		t.Fatal("expected non-TCP/UDP network to be rejected")
+	}
 	if len(calls) != before {
 		t.Fatalf("invalid endpoints invoked callback: got %d calls, want %d", len(calls), before)
 	}
