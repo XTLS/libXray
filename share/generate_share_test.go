@@ -129,6 +129,11 @@ func TestConvertXrayJsonToShareLinks_Errors(t *testing.T) {
 	require.Error(t, err)
 
 	_, err = ConvertXrayJsonToShareLinks([]byte(`{
+		"outbounds": [{"protocol": "shadowsocks", "settings": {"port": 8388, "method": "aes-128-gcm", "password": "pw"}}]
+	}`))
+	require.Error(t, err)
+
+	_, err = ConvertXrayJsonToShareLinks([]byte(`{
 		"outbounds": [{"protocol": "freedom", "tag": "direct"}]
 	}`))
 	require.Error(t, err)

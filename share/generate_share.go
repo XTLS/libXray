@@ -105,8 +105,19 @@ func decodeOutboundSettings[T any](
 	return &settings, nil
 }
 
+func outboundHostPort(protocol string, address conf.Address, port uint16) (string, error) {
+	if address.Address == nil {
+		return "", fmt.Errorf("missing %s outbound address", protocol)
+	}
+	return fmt.Sprintf("%s:%d", address, port), nil
+}
+
 func shadowsocksLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	settings, err := decodeOutboundSettings[conf.ShadowsocksClientConfig](proxy)
+	if err != nil {
+		return err
+	}
+	host, err := outboundHostPort(proxy.Protocol, settings.Address, settings.Port)
 	if err != nil {
 		return err
 	}
@@ -114,7 +125,7 @@ func shadowsocksLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	link.Fragment = getOutboundName(proxy)
 	link.Scheme = "ss"
 
-	link.Host = fmt.Sprintf("%s:%d", settings.Address, settings.Port)
+	link.Host = host
 	if isShadowsocksAEAD2022(settings.Cipher) {
 		userInfo := escapeShadowsocksUserInfo(settings.Cipher) + ":" +
 			escapeShadowsocksUserInfo(settings.Password)
@@ -149,11 +160,15 @@ func vmessLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	if err != nil {
 		return err
 	}
+	host, err := outboundHostPort(proxy.Protocol, settings.Address, settings.Port)
+	if err != nil {
+		return err
+	}
 
 	link.Fragment = getOutboundName(proxy)
 	link.Scheme = "vmess"
 
-	link.Host = fmt.Sprintf("%s:%d", settings.Address, settings.Port)
+	link.Host = host
 	link.User = url.User(settings.ID)
 	if len(settings.Security) > 0 {
 		link.RawQuery = addQuery(link.RawQuery, "encryption", settings.Security)
@@ -167,11 +182,15 @@ func vlessLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	if err != nil {
 		return err
 	}
+	host, err := outboundHostPort(proxy.Protocol, settings.Address, settings.Port)
+	if err != nil {
+		return err
+	}
 
 	link.Fragment = getOutboundName(proxy)
 	link.Scheme = "vless"
 
-	link.Host = fmt.Sprintf("%s:%d", settings.Address, settings.Port)
+	link.Host = host
 	link.User = url.User(settings.Id)
 	if len(settings.Flow) > 0 {
 		link.RawQuery = addQuery(link.RawQuery, "flow", settings.Flow)
@@ -188,11 +207,15 @@ func socksLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	if err != nil {
 		return err
 	}
+	host, err := outboundHostPort(proxy.Protocol, settings.Address, settings.Port)
+	if err != nil {
+		return err
+	}
 
 	link.Fragment = getOutboundName(proxy)
 	link.Scheme = "socks"
 
-	link.Host = fmt.Sprintf("%s:%d", settings.Address, settings.Port)
+	link.Host = host
 	password := fmt.Sprintf("%s:%s", settings.Username, settings.Password)
 	username := base64.StdEncoding.EncodeToString([]byte(password))
 	link.User = url.User(username)
@@ -205,11 +228,15 @@ func trojanLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	if err != nil {
 		return err
 	}
+	host, err := outboundHostPort(proxy.Protocol, settings.Address, settings.Port)
+	if err != nil {
+		return err
+	}
 
 	link.Fragment = getOutboundName(proxy)
 	link.Scheme = "trojan"
 
-	link.Host = fmt.Sprintf("%s:%d", settings.Address, settings.Port)
+	link.Host = host
 	link.User = url.User(settings.Password)
 
 	return nil

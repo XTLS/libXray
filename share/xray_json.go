@@ -1,6 +1,7 @@
 package share
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/xtls/xray-core/common/net"
@@ -35,10 +36,8 @@ func getOutboundName(outbound conf.OutboundDetourConfig) string {
 	return ""
 }
 
-func parseAddress(addr string) *conf.Address {
-	address := &conf.Address{}
-	address.Address = net.ParseAddress(addr)
-	return address
+func parseAddress(addr string) conf.Address {
+	return conf.Address{Address: net.ParseAddress(addr)}
 }
 
 func convertJsonToRawMessage(v any) (json.RawMessage, error) {
@@ -46,5 +45,18 @@ func convertJsonToRawMessage(v any) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(vBytes), nil
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(vBytes, &fields); err != nil {
+		return json.RawMessage(vBytes), nil
+	}
+	for key, raw := range fields {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			delete(fields, key)
+		}
+	}
+	cleaned, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(cleaned), nil
 }

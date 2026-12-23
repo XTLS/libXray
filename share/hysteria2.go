@@ -187,7 +187,7 @@ func hysteria2ShareLink(outbound conf.OutboundDetourConfig) (*url.URL, error) {
 		return nil, err
 	}
 	stream := outbound.StreamSetting
-	if settings.Version != 2 || settings.Address == nil || settings.Port == 0 || stream == nil ||
+	if settings.Version != 2 || settings.Address.Address == nil || settings.Port == 0 || stream == nil ||
 		stream.Security != "tls" || stream.HysteriaSettings == nil || stream.HysteriaSettings.Version != 2 {
 		return nil, errHysteria2Link
 	}

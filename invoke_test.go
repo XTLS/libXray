@@ -170,29 +170,15 @@ func testXrayConfig(t *testing.T) any {
 			}{
 				Protocol: "vmess",
 				Settings: struct {
-					Vnext []any `json:"vnext"`
+					Address  string `json:"address"`
+					Port     int    `json:"port"`
+					ID       string `json:"id"`
+					Security string `json:"security"`
 				}{
-					Vnext: []any{
-						struct {
-							Address string `json:"address"`
-							Port    int    `json:"port"`
-							Users   []any  `json:"users"`
-						}{
-							Address: vmessConfig.Add,
-							Port:    vmessConfig.Port,
-							Users: []any{
-								struct {
-									ID       string `json:"id"`
-									AlterID  int    `json:"alterId"`
-									Security string `json:"security"`
-								}{
-									ID:       vmessConfig.ID,
-									AlterID:  vmessConfig.AID,
-									Security: vmessConfig.Scy,
-								},
-							},
-						},
-					},
+					Address:  vmessConfig.Add,
+					Port:     vmessConfig.Port,
+					ID:       vmessConfig.ID,
+					Security: vmessConfig.Scy,
 				},
 			},
 		},
