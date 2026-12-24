@@ -1,0 +1,251 @@
+package share
+
+import (
+	"encoding/base64"
+	"errors"
+	"net/url"
+	"strings"
+)
+
+var errInvalidShareURI = errors.New("invalid share URI")
+
+type parsedShareURI struct {
+	Scheme   string
+	URL      *url.URL
+	Query    shareQuery
+	Fragment string
+	HasQuery bool
+}
+
+// parseShareURI parses a share-link URI with tolerant handling for real-world
+// subscriptions:
+//   - splits and tolerantly decodes #fragment before url.Parse so unescaped %,
+//     spaces, or brackets in remarks never discard valid nodes;
+//   - splits ?query before url.Parse and parses pairs strictly on '&' (not ';')
+//     and the first '=', matching RFC 3986 / v2rayN conventions;
+//   - normalizes the scheme to lowercase;
+//   - preserves '+' in userinfo and tolerates unescaped '%' in authority.
+func parseShareURI(raw string) (*parsedShareURI, error) {
+	mainPart, rawFragment, hasFragment := strings.Cut(raw, "#")
+	fragment := ""
+	if hasFragment {
+		fragment = lenientPathUnescape(rawFragment)
+	}
+
+	scheme, rest, found := strings.Cut(mainPart, "://")
+	if !found || scheme == "" {
+		return nil, &url.Error{Op: "parse", URL: raw, Err: errInvalidShareURI}
+	}
+	lowerScheme := strings.ToLower(scheme)
+
+	authorityAndPath, rawQuery, hasQuery := strings.Cut(rest, "?")
+	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
+	baseURI := lowerScheme + "://" + authorityAndPath
+	parsed, err := url.Parse(baseURI)
+	if err != nil {
+		// Retry after escaping stray '%' characters (e.g. unescaped '%' in password).
+		sanitized := escapeStrayPercent(baseURI)
+		if sanitized != baseURI {
+			parsed, err = url.Parse(sanitized)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	parsed.Fragment = fragment
+	parsed.RawQuery = rawQuery
+
+	return &parsedShareURI{
+		Scheme:   lowerScheme,
+		URL:      parsed,
+		Query:    parseShareQuery(rawQuery),
+		Fragment: fragment,
+		HasQuery: hasQuery && rawQuery != "",
+	}, nil
+}
+
+// decodedUserInfo returns RFC 3986 percent-decoded userinfo from u.User without
+// converting '+' into space (unlike url.QueryUnescape).
+func decodedUserInfo(u *url.URL) string {
+	if u == nil || u.User == nil {
+		return ""
+	}
+	if password, ok := u.User.Password(); ok {
+		return u.User.Username() + ":" + password
+	}
+	return u.User.Username()
+}
+
+type shareQuery struct {
+	// raw maps lowercased keys to the first raw (undecoded) value seen.
+	raw map[string]string
+}
+
+func parseShareQuery(rawQuery string) shareQuery {
+	q := shareQuery{raw: make(map[string]string)}
+	rawQuery = strings.TrimPrefix(rawQuery, "?")
+	if rawQuery == "" {
+		return q
+	}
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		if part == "" {
+			continue
+		}
+		keyRaw, valRaw, hasEq := strings.Cut(part, "=")
+		if !hasEq {
+			continue
+		}
+		key := strings.ToLower(lenientPathUnescape(keyRaw))
+		if key == "" {
+			continue
+		}
+		if _, exists := q.raw[key]; !exists {
+			q.raw[key] = valRaw
+		}
+	}
+	return q
+}
+
+func (q shareQuery) Len() int {
+	return len(q.raw)
+}
+
+func (q shareQuery) Has(key string) bool {
+	_, ok := q.raw[strings.ToLower(key)]
+	return ok
+}
+
+// Get decodes the first value for key (case-insensitive), decoding %XX and '+'
+// as space (compatible with application/x-www-form-urlencoded encoders such as
+// Go's url.Values.Encode), while leaving malformed '%' sequences literal.
+func (q shareQuery) Get(key string) string {
+	val, ok := q.raw[strings.ToLower(key)]
+	if !ok {
+		return ""
+	}
+	return lenientQueryUnescape(val)
+}
+
+// GetRawDecoded decodes the first value for key (case-insensitive) using
+// RFC 3986 path-style percent-decoding: %XX sequences are decoded once, '+'
+// stays literal (essential for Base64 keys, ECH, obfs passwords, and SIP002
+// plugin arguments), and malformed '%' sequences stay literal.
+func (q shareQuery) GetRawDecoded(key string) string {
+	val, ok := q.raw[strings.ToLower(key)]
+	if !ok {
+		return ""
+	}
+	return lenientPathUnescape(val)
+}
+
+func splitShareFragment(raw string) (body, fragment string) {
+	mainPart, rawFragment, hasFragment := strings.Cut(raw, "#")
+	if !hasFragment {
+		return mainPart, ""
+	}
+	return mainPart, lenientPathUnescape(rawFragment)
+}
+
+func lenientPathUnescape(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	if decoded, err := url.PathUnescape(s); err == nil {
+		return decoded
+	}
+	decoded, err := url.PathUnescape(escapeStrayPercent(s))
+	if err != nil {
+		return s
+	}
+	return decoded
+}
+
+func lenientQueryUnescape(s string) string {
+	if !strings.ContainsAny(s, "%+") {
+		return s
+	}
+	if decoded, err := url.QueryUnescape(s); err == nil {
+		return decoded
+	}
+	decoded, err := url.QueryUnescape(escapeStrayPercent(s))
+	if err != nil {
+		return s
+	}
+	return decoded
+}
+
+// escapeStrayPercent replaces any '%' that is not followed by two ASCII hex
+// digits with "%25" so standard percent-unescapers decode valid escapes and
+// preserve bare '%' literals (such as "100%" in remarks or passwords).
+func escapeStrayPercent(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && (i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2])) {
+			b.WriteString("%25")
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// normalizeFingerprint normalizes common client sentinel values like "none" to
+// empty string so Xray-core does not reject them as unknown fingerprints.
+func normalizeFingerprint(fp string) string {
+	fp = strings.TrimSpace(fp)
+	if strings.EqualFold(fp, "none") {
+		return ""
+	}
+	return fp
+}
+
+// normalizeRealityPublicKey normalizes standard or padded Base64 32-byte keys
+// to Xray-core's required RawURLEncoding. Invalid values are returned unchanged
+// so Xray-core's builder still rejects malformed keys.
+func normalizeRealityPublicKey(pbk string) string {
+	pbk = strings.TrimSpace(pbk)
+	if pbk == "" {
+		return ""
+	}
+	if decoded, err := base64.RawURLEncoding.DecodeString(pbk); err == nil && len(decoded) == 32 {
+		return pbk
+	}
+	normalized := strings.TrimRight(pbk, "=")
+	normalized = strings.NewReplacer("+", "-", "/", "_").Replace(normalized)
+	if decoded, err := base64.RawURLEncoding.DecodeString(normalized); err == nil && len(decoded) == 32 {
+		return base64.RawURLEncoding.EncodeToString(decoded)
+	}
+	return pbk
+}
+
+// stripUTF8BOM removes a leading UTF-8 BOM if present.
+func stripUTF8BOM(s string) string {
+	return strings.TrimPrefix(s, "\uFEFF")
+}
+
+// escapeUserInfoSlash percent-encodes unescaped '/' characters inside userinfo
+// before '@' (common in unescaped Base64 WireGuard private keys, SS-2022 keys,
+// and passwords) when the host component after '@' has no non-root path.
+func escapeUserInfoSlash(authorityAndPath string) string {
+	at := strings.LastIndexByte(authorityAndPath, '@')
+	if at <= 0 {
+		return authorityAndPath
+	}
+	userInfo := authorityAndPath[:at]
+	if !strings.ContainsRune(userInfo, '/') {
+		return authorityAndPath
+	}
+	hostPart := authorityAndPath[at+1:]
+	if strings.ContainsRune(strings.TrimSuffix(hostPart, "/"), '/') {
+		return authorityAndPath
+	}
+	return strings.ReplaceAll(userInfo, "/", "%2F") + "@" + hostPart
+}

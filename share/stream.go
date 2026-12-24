@@ -1,69 +1,71 @@
 package share
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/xtls/xray-core/infra/conf"
 )
 
-func (proxy xrayShareLink) streamSettings(link *url.URL) (*conf.StreamConfig, error) {
-	query := link.Query()
-	if len(query) == 0 {
+func streamSettingsFromParsedURI(parsed *parsedShareURI) (*conf.StreamConfig, error) {
+	if parsed.Query.Len() == 0 && parsed.Scheme != "trojan" {
 		return nil, nil
 	}
 
-	fields := transportFieldsFromURLQuery(query)
+	fields := transportFieldsFromShareQuery(parsed.Query)
 	streamSettings, err := buildStreamFromTransportFields(fields)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := proxy.parseSecurityFromURL(link, streamSettings); err != nil {
+	if err := parseSecurityFromParsedURI(parsed, streamSettings); err != nil {
 		return nil, err
 	}
 	return streamSettings, nil
 }
 
-func (proxy xrayShareLink) parseSecurityFromURL(link *url.URL, streamSettings *conf.StreamConfig) error {
-	query := link.Query()
+func parseSecurityFromParsedURI(parsed *parsedShareURI, streamSettings *conf.StreamConfig) error {
+	query := parsed.Query
 
 	tlsSettings := &conf.TLSConfig{}
 	realitySettings := &conf.REALITYConfig{}
 
-	fp := query.Get("fp")
+	fp := normalizeFingerprint(query.Get("fp"))
 	tlsSettings.Fingerprint = fp
 	realitySettings.Fingerprint = fp
 
-	sni := query.Get("sni")
-	if sni == "" && (link.Scheme == "vmess" || link.Scheme == "vless") {
-		sni = link.Hostname()
+	sni := strings.TrimSpace(query.Get("sni"))
+	if sni == "" {
+		sni = strings.TrimSpace(query.Get("peer"))
+	}
+	if sni == "" && (parsed.Scheme == "vmess" || parsed.Scheme == "vless") {
+		sni = parsed.URL.Hostname()
 	}
 	tlsSettings.ServerName = sni
 	realitySettings.ServerName = sni
 
-	tlsSettings.ECHConfigList = query.Get("ech")
-	tlsSettings.PinnedPeerCertSha256 = query.Get("pcs")
-	tlsSettings.VerifyPeerCertByName = query.Get("vcn")
+	tlsSettings.ECHConfigList = strings.TrimSpace(query.GetRawDecoded("ech"))
+	tlsSettings.PinnedPeerCertSha256 = strings.TrimSpace(query.GetRawDecoded("pcs"))
+	tlsSettings.VerifyPeerCertByName = strings.TrimSpace(query.GetRawDecoded("vcn"))
 
-	if alpn := query.Get("alpn"); alpn != "" {
+	if alpn := strings.TrimSpace(query.Get("alpn")); alpn != "" {
 		tlsSettings.ALPN = new(conf.StringList(strings.Split(alpn, ",")))
 	}
 
-	pbk := query.Get("pbk")
+	pbk := normalizeRealityPublicKey(query.GetRawDecoded("pbk"))
 	realitySettings.Password = pbk
 	realitySettings.PublicKey = pbk
-	realitySettings.ShortId = query.Get("sid")
-	realitySettings.Mldsa65Verify = query.Get("pqv")
+	realitySettings.ShortId = strings.TrimSpace(query.Get("sid"))
+	realitySettings.Mldsa65Verify = strings.TrimSpace(query.GetRawDecoded("pqv"))
 	realitySettings.SpiderX = query.Get("spx")
 
-	if security := query.Get("security"); security == "" {
+	security := strings.ToLower(strings.TrimSpace(query.Get("security")))
+	if security == "" {
 		streamSettings.Security = "none"
 	} else {
 		streamSettings.Security = security
 	}
 
-	switch proxy.link.Scheme {
+	switch parsed.Scheme {
 	case "trojan", "hysteria2", "hy2":
 		if streamSettings.Security == "none" {
 			streamSettings.Security = "tls"

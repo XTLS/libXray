@@ -237,14 +237,19 @@ Design notes:
 5. The complete UTF-8 encoded Invoke request and response JSON envelopes are
    limited to 16 MiB. If either limit is exceeded, Invoke returns a failure
    response with `success: false`, `data: null`, and a size-limit error.
-6. `convertShareLinksToXrayJson` validates each parsed outbound with the current
-   Xray-core config builder. Invalid outbounds are omitted, and the method fails
-   if none remain. Validation does not create or start an Xray instance.
-   Xray JSON input is treated as a node source: only its root `outbounds` are
-   retained, and all other root fields are ignored. The response contains only
-   fields supported by libXray share links; unsupported and generated empty
-   fields are omitted. Opaque XHTTP `extra` and FinalMask mask `settings` JSON
-   remain unchanged.
+6. `convertShareLinksToXrayJson` accepts share links (`vless://`, `vmess://`
+   standard and legacy Base64 JSON, `trojan://`, `ss://` SIP002/legacy/plugins,
+   `socks://`/`socks5://`, `hysteria2://`/`hy2://`, `wireguard://`/`wg://`),
+   SIP008 Shadowsocks JSON, `wg-quick` INI configs, and Xray JSON `outbounds`
+   (normalizing single-element legacy `vnext[0]`/`servers[0]` to flat v26
+   settings and ignoring `allowInsecure`), validating each parsed outbound with
+   the current Xray-core config builder. Invalid outbounds are omitted, and the
+   method fails if none remain. Validation does not create or start an Xray
+   instance. Xray JSON input is treated as a node source: only its root
+   `outbounds` are retained, and all other root fields are ignored. The response
+   contains only fields supported by libXray share outbounds; unsupported and
+   generated empty fields are omitted. Opaque XHTTP `extra` and FinalMask mask
+   `settings` JSON remain unchanged.
    Every successful response contains only the projected `outbounds` list.
    Its optional `age.secretKey` decrypts official age ASCII armor in memory
    before the existing parser runs. Plaintext input remains unchanged.

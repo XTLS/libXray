@@ -15,29 +15,38 @@ import (
 var errHysteria2Link = errors.New("unsupported or invalid Hysteria2 share link")
 
 // Hysteria permits port lists in the authority, which net/url rejects. Replace
-// only that port component before parsing; let net/url handle escaping/userinfo.
-func hysteria2URL(text string) (*url.URL, conf.PortList, error) {
-	scheme, rest, _ := strings.Cut(text, "://")
-	end := strings.IndexAny(rest, "/?#")
-	if end < 0 {
-		end = len(rest)
+// only that port component before parsing; split fragment and query first so
+// unescaped characters in remarks or query parameters never break parsing.
+func hysteria2URL(text string) (*parsedShareURI, conf.PortList, error) {
+	mainPart, fragment := splitShareFragment(text)
+	scheme, rest, found := strings.Cut(mainPart, "://")
+	if !found {
+		return nil, conf.PortList{}, errHysteria2Link
 	}
-	authority, suffix := rest[:end], rest[end:]
+	lowerScheme := strings.ToLower(scheme)
+
+	authorityAndPath, rawQuery, hasQuery := strings.Cut(rest, "?")
+	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
+	pathEnd := strings.IndexByte(authorityAndPath, '/')
+	authority, pathSuffix := authorityAndPath, ""
+	if pathEnd >= 0 {
+		authority, pathSuffix = authorityAndPath[:pathEnd], authorityAndPath[pathEnd:]
+	}
 	user, hostPort := "", authority
 	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
 		user, hostPort = authority[:at+1], authority[at+1:]
 	}
 	host, portText := hostPort, "443"
 	if strings.HasPrefix(hostPort, "[") {
-		close := strings.IndexByte(hostPort, ']')
-		if close < 0 {
+		closeIdx := strings.IndexByte(hostPort, ']')
+		if closeIdx < 0 {
 			return nil, conf.PortList{}, errHysteria2Link
 		}
-		host = hostPort[:close+1]
+		host = hostPort[:closeIdx+1]
 		if net.ParseIP(host[1:len(host)-1]) == nil {
 			return nil, conf.PortList{}, errHysteria2Link
 		}
-		if tail := hostPort[close+1:]; tail != "" {
+		if tail := hostPort[closeIdx+1:]; tail != "" {
 			if !strings.HasPrefix(tail, ":") {
 				return nil, conf.PortList{}, errHysteria2Link
 			}
@@ -50,16 +59,32 @@ func hysteria2URL(text string) (*url.URL, conf.PortList, error) {
 	if err != nil {
 		return nil, conf.PortList{}, err
 	}
-	link, err := url.Parse(scheme + "://" + user + host + ":" + strconv.Itoa(int(ports.Range[0].From)) + suffix)
+	baseURI := lowerScheme + "://" + user + host + ":" + strconv.Itoa(int(ports.Range[0].From)) + pathSuffix
+	link, err := url.Parse(baseURI)
+	if err != nil {
+		sanitized := escapeStrayPercent(baseURI)
+		if sanitized != baseURI {
+			link, err = url.Parse(sanitized)
+		}
+	}
 	if err != nil || link.Hostname() == "" || (link.Path != "" && link.Path != "/") {
 		return nil, conf.PortList{}, errHysteria2Link
 	}
-	return link, ports, nil
+	link.Fragment = fragment
+	link.RawQuery = rawQuery
+
+	return &parsedShareURI{
+		Scheme:   lowerScheme,
+		URL:      link,
+		Query:    parseShareQuery(rawQuery),
+		Fragment: fragment,
+		HasQuery: hasQuery && rawQuery != "",
+	}, ports, nil
 }
 
 func hysteria2Ports(text string) (conf.PortList, error) {
 	ports := conf.PortList{}
-	for _, item := range strings.Split(text, ",") {
+	for item := range strings.SplitSeq(text, ",") {
 		from, to, ranged := strings.Cut(item, "-")
 		if !ranged {
 			to = from
@@ -75,31 +100,18 @@ func hysteria2Ports(text string) (conf.PortList, error) {
 }
 
 func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
-	link, ports, err := hysteria2URL(text)
+	parsed, ports, err := hysteria2URL(text)
 	if err != nil {
 		return nil, err
 	}
-	query, err := url.ParseQuery(link.RawQuery)
-	if err != nil {
-		return nil, errHysteria2Link
-	}
-	for _, values := range query {
-		if len(values) != 1 {
-			return nil, errHysteria2Link
-		}
-	}
-	// Core no longer supports skipping verification. Its certificate pin is not
-	// equivalent to Hysteria's leaf pin + ordinary PKI. Retain explicit Xray pcs
-	// and vcn extensions, but never reinterpret the official TLS flags as those.
-	for _, key := range []string{"insecure", "allowInsecure"} {
-		if query.Has(key) {
-			insecure, err := strconv.ParseBool(query.Get(key))
-			if err != nil || insecure {
-				return nil, errHysteria2Link
-			}
-		}
-	}
-	if query.Get("pinSHA256") != "" || (query.Get("security") != "" && query.Get("security") != "tls") {
+	query := parsed.Query
+
+	// Align with vless/trojan: ignore insecure/allowInsecure (keep strict TLS
+	// verification enabled) and tolerate duplicate query parameters (first wins).
+	// Retain rejection of pinSHA256 because Hysteria leaf pinning is not
+	// equivalent to Xray's pcs chain hash.
+	security := strings.ToLower(strings.TrimSpace(query.Get("security")))
+	if query.GetRawDecoded("pinSHA256") != "" || (security != "" && security != "tls") {
 		return nil, errHysteria2Link
 	}
 	// Preserve old port-query links, while exporting standard multi-port authorities.
@@ -108,35 +120,30 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 			if len(ports.Range) != 1 || ports.Range[0].From != ports.Range[0].To || (key == "mport" && query.Has("ports")) {
 				return nil, errHysteria2Link
 			}
-			ports, err = hysteria2Ports(query.Get(key))
+			portSpec := strings.ReplaceAll(strings.TrimSpace(query.GetRawDecoded(key)), ":", "-")
+			ports, err = hysteria2Ports(portSpec)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
 	settings, err := marshalRawObjectOmitNull(&conf.HysteriaClientConfig{
-		Version: 2, Address: parseAddress(link.Hostname()), Port: uint16(ports.Range[0].From),
+		Version: 2, Address: parseAddress(parsed.URL.Hostname()), Port: uint16(ports.Range[0].From),
 	})
 	if err != nil {
 		return nil, err
 	}
-	auth := ""
-	if link.User != nil {
-		auth = link.User.Username()
-		if password, present := link.User.Password(); present {
-			auth += ":" + password
-		}
-	}
+	auth := decodedUserInfo(parsed.URL)
 	stream := &conf.StreamConfig{
 		Network:          new(conf.TransportProtocol("hysteria")),
 		HysteriaSettings: &conf.HysteriaConfig{Version: 2, Auth: auth},
 	}
-	if err := (xrayShareLink{link: link}).parseSecurityFromURL(link, stream); err != nil {
+	if err := parseSecurityFromParsedURI(parsed, stream); err != nil {
 		return nil, err
 	}
 	mask := &conf.FinalMask{}
-	if obfs := query.Get("obfs"); obfs != "" && obfs != "none" {
-		password := query.Get("obfs-password")
+	if obfs := strings.ToLower(strings.TrimSpace(query.Get("obfs"))); obfs != "" && obfs != "none" {
+		password := query.GetRawDecoded("obfs-password")
 		if obfs != "salamander" || len(password) < 4 {
 			return nil, errHysteria2Link
 		}
@@ -145,13 +152,13 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 			return nil, err
 		}
 		mask.Udp = append(mask.Udp, conf.Mask{Type: "salamander", Settings: &raw})
-	} else if query.Get("obfs-password") != "" {
+	} else if query.GetRawDecoded("obfs-password") != "" {
 		return nil, errHysteria2Link
 	}
 	if len(ports.Range) > 1 || ports.Range[0].From != ports.Range[0].To {
 		interval := int64(30)
 		if query.Has("hop-interval") {
-			interval, err = strconv.ParseInt(query.Get("hop-interval"), 10, 32)
+			interval, err = strconv.ParseInt(strings.TrimSpace(query.Get("hop-interval")), 10, 32)
 			if err != nil || interval < 5 {
 				return nil, errHysteria2Link
 			}
@@ -177,7 +184,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 		stream.FinalMask = mask
 	}
 	return &conf.OutboundDetourConfig{
-		Protocol: "hysteria", Tag: link.Fragment, Settings: &settings, StreamSetting: stream,
+		Protocol: "hysteria", Tag: parsed.Fragment, Settings: &settings, StreamSetting: stream,
 	}, nil
 }
 

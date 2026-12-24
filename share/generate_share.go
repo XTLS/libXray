@@ -44,8 +44,11 @@ func ConvertXrayJsonToShareLinks(xrayBytes []byte) (string, error) {
 }
 
 func shareLink(proxy conf.OutboundDetourConfig) (*url.URL, error) {
-	if proxy.Protocol == "hysteria" {
+	switch proxy.Protocol {
+	case "hysteria":
 		return hysteria2ShareLink(proxy)
+	case "wireguard":
+		return wireguardShareLink(proxy)
 	}
 	shareUrl := &url.URL{}
 
@@ -216,9 +219,11 @@ func socksLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	link.Scheme = "socks"
 
 	link.Host = host
-	password := fmt.Sprintf("%s:%s", settings.Username, settings.Password)
-	username := base64.StdEncoding.EncodeToString([]byte(password))
-	link.User = url.User(username)
+	if settings.Username != "" || settings.Password != "" {
+		password := fmt.Sprintf("%s:%s", settings.Username, settings.Password)
+		username := base64.StdEncoding.EncodeToString([]byte(password))
+		link.User = url.User(username)
+	}
 
 	return nil
 }
