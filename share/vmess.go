@@ -1,0 +1,247 @@
+package share
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/xtls/xray-core/infra/conf"
+)
+
+// vmessTLSField tolerates string, boolean, and numeric JSON representations of
+// the legacy VMess QR "tls" field. Explicit off values ("", "null", "none",
+// "false", "0") map to "" (plaintext), "tls"/"true"/"1" map to "tls", and
+// unknown/removed security values (such as "xtls" or "reality") are preserved
+// so Xray-core's StreamConfig.Build() rejects them instead of downgrading.
+type vmessTLSField string
+
+func (v *vmessTLSField) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if unquoted, ok := unquoteJSONString(data); ok {
+		trimmed = strings.TrimSpace(unquoted)
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "", "null", "none", "false", "0":
+		*v = ""
+	case "tls", "true", "1":
+		*v = "tls"
+	default:
+		*v = vmessTLSField(lower)
+	}
+	return nil
+}
+
+// vmessQRCode carries the read fields of v2rayN's VmessQRCode DTO.
+// Unread legacy metadata fields (v, aid, insecure) are intentionally omitted so
+// non-string/non-integer values (e.g. "insecure": true, "v": "2.0") never fail
+// JSON unmarshaling.
+type vmessQRCode struct {
+	Ps    string          `json:"ps,omitempty"`
+	Add   string          `json:"add,omitempty"`
+	Port  flexInt         `json:"port,omitempty"`
+	ID    string          `json:"id,omitempty"`
+	Scy   string          `json:"scy,omitempty"`
+	Net   string          `json:"net,omitempty"`
+	Type  string          `json:"type,omitempty"`
+	Host  string          `json:"host,omitempty"`
+	Path  string          `json:"path,omitempty"`
+	TLS   vmessTLSField   `json:"tls,omitempty"`
+	SNI   string          `json:"sni,omitempty"`
+	ALPN  string          `json:"alpn,omitempty"`
+	FP    string          `json:"fp,omitempty"`
+	VCN   string          `json:"vcn,omitempty"`
+	PCS   string          `json:"pcs,omitempty"`
+	ECH   string          `json:"ech,omitempty"`
+	Extra json.RawMessage `json:"extra,omitempty"`
+	FM    json.RawMessage `json:"fm,omitempty"`
+}
+
+func parseVMessShareLink(text string) (*conf.OutboundDetourConfig, error) {
+	body, _ := splitShareFragment(text)
+	_, rest, found := strings.Cut(body, "://")
+	if !found {
+		return nil, errInvalidShareURI
+	}
+	// Align with v2rayN VmessFmt.Resolve: prefer standard XTLS #716 URI when '@'
+	// is present, falling back to legacy Base64 JSON.
+	if strings.ContainsRune(rest, '@') {
+		if outbound, err := parseStdVMessLink(text); err == nil {
+			return outbound, nil
+		}
+	}
+	return parseLegacyVMessLink(text)
+}
+
+func parseStdVMessLink(text string) (*conf.OutboundDetourConfig, error) {
+	parsed, host, port, err := parseShareURIHostPort(text)
+	if err != nil {
+		return nil, err
+	}
+	id := decodedUserInfo(parsed.URL)
+	if id == "" {
+		return nil, fmt.Errorf("missing vmess id")
+	}
+
+	settings := &conf.VMessOutboundConfig{
+		Address:  parseAddress(host),
+		Port:     port,
+		ID:       id,
+		Security: normalizeVMessSecurity(parsed.Query.Get("encryption"), false),
+	}
+
+	streamSettings, err := streamSettingsFromParsedURI(parsed)
+	if err != nil {
+		return nil, err
+	}
+	return newShareOutbound("vmess", parsed.Fragment, settings, streamSettings)
+}
+
+func parseLegacyVMessLink(text string) (*conf.OutboundDetourConfig, error) {
+	parts, ok := peelLegacyShareLink(text)
+	if !ok {
+		return nil, errInvalidShareURI
+	}
+	decoded, err := decodeBase64Text(parts.encoded)
+	if err != nil {
+		return nil, err
+	}
+
+	var qr vmessQRCode
+	if err := json.Unmarshal([]byte(stripUTF8BOM(decoded)), &qr); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(qr.Add) == "" || qr.Port < 1 || qr.Port > 65535 || strings.TrimSpace(qr.ID) == "" {
+		return nil, fmt.Errorf("invalid legacy vmess link")
+	}
+
+	name := strings.TrimSpace(qr.Ps)
+	if name == "" {
+		name = parts.fragment
+	}
+
+	settings := &conf.VMessOutboundConfig{
+		Address:  parseAddress(strings.TrimSpace(qr.Add)),
+		Port:     uint16(qr.Port),
+		ID:       strings.TrimSpace(qr.ID),
+		Security: normalizeVMessSecurity(qr.Scy, true),
+	}
+
+	streamSettings, err := buildVMessQRStream(qr)
+	if err != nil {
+		return nil, err
+	}
+	return newShareOutbound("vmess", name, settings, streamSettings)
+}
+
+func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
+	fields := transportFieldsFromVMessQR(qr)
+	streamSettings, err := buildStreamFromTransportFields(fields)
+	if err != nil {
+		return nil, err
+	}
+
+	security := strings.TrimSpace(string(qr.TLS))
+	if security == "" {
+		security = "none"
+	}
+	streamSettings.Security = security
+
+	if security == "tls" {
+		tlsSettings := &conf.TLSConfig{
+			Fingerprint:          normalizeFingerprint(qr.FP),
+			ServerName:           strings.TrimSpace(qr.SNI),
+			ECHConfigList:        strings.TrimSpace(qr.ECH),
+			PinnedPeerCertSha256: strings.TrimSpace(qr.PCS),
+			VerifyPeerCertByName: strings.TrimSpace(qr.VCN),
+		}
+		if alpn := strings.TrimSpace(qr.ALPN); alpn != "" {
+			tlsSettings.ALPN = new(conf.StringList(strings.Split(alpn, ",")))
+		}
+		if tlsSettings.ServerName == "" {
+			// Align with v2rayN: when SNI is omitted on legacy VMess QR links,
+			// fall back to the first comma-separated host for raw/ws/httpupgrade/xhttp/grpc,
+			// then fall back to add.
+			switch fields.Network {
+			case "raw", "ws", "httpupgrade", "xhttp", "grpc":
+				if hosts := splitTrimmedCSV(qr.Host); len(hosts) > 0 {
+					tlsSettings.ServerName = hosts[0]
+				}
+			}
+			if tlsSettings.ServerName == "" {
+				tlsSettings.ServerName = strings.Trim(strings.TrimSpace(qr.Add), "[]")
+			}
+		}
+		streamSettings.TLSSettings = tlsSettings
+	}
+
+	// Ensure transport network is valid for Xray-core.
+	if _, err := streamSettings.Network.Build(); err != nil {
+		return nil, err
+	}
+	return streamSettings, nil
+}
+
+func transportFieldsFromVMessQR(qr vmessQRCode) shareTransportFields {
+	net := resolveShareNetwork(qr.Net)
+	fields := shareTransportFields{
+		Network: net,
+	}
+	switch net {
+	case "raw":
+		fields.HeaderType = strings.TrimSpace(qr.Type)
+		fields.Host = qr.Host
+		fields.Path = qr.Path
+	case "ws", "httpupgrade":
+		fields.Host = qr.Host
+		fields.Path = qr.Path
+	case "xhttp":
+		fields.Host = qr.Host
+		fields.Path = qr.Path
+		switch mode := strings.ToLower(strings.TrimSpace(qr.Type)); mode {
+		case "auto", "packet-up", "stream-up", "stream-one":
+			fields.XHTTPMode = mode
+		}
+		fields.ExtraJSON = rawJSONFieldToString(qr.Extra)
+	case "grpc":
+		fields.GrpcAuthority = qr.Host
+		fields.GrpcServiceName = qr.Path
+		if strings.EqualFold(strings.TrimSpace(qr.Type), "multi") {
+			fields.GrpcMode = "multi"
+		}
+	}
+	fields.FMJSON = rawJSONFieldToString(qr.FM)
+	return fields
+}
+
+func rawJSONFieldToString(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	if unquoted, ok := unquoteJSONString(raw); ok {
+		return strings.TrimSpace(unquoted)
+	}
+	return trimmed
+}
+
+// normalizeVMessSecurity aligns with v2rayN's VmessSecurities fallback:
+// valid ciphers ("aes-128-gcm", "chacha20-poly1305", "auto", "none", "zero")
+// are normalized to lowercase; unknown ciphers fall back to "auto" so valid
+// nodes with legacy cipher names are not dropped. When defaultAuto is false and
+// raw is empty, empty string is preserved to match XTLS #716 round-trip shape.
+func normalizeVMessSecurity(raw string, defaultAuto bool) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		if defaultAuto {
+			return "auto"
+		}
+		return ""
+	}
+	switch strings.ToLower(trimmed) {
+	case "aes-128-gcm", "chacha20-poly1305", "auto", "none", "zero":
+		return strings.ToLower(trimmed)
+	default:
+		return "auto"
+	}
+}

@@ -105,8 +105,7 @@ func TestHysteria2RejectsInvalidOrUnsupportedLinks(t *testing.T) {
 		"", ":443", "example.com:", "example.com:0", "example.com:65536", "example.com:-1",
 		"example.com:5002-5000", "example.com:443,", "example.com:443,,444", "example.com:env:PORT",
 		"2001:db8::1", "[example.com]:443", "[2001:db8::1", "example.com/path",
-		"example.com?insecure=1", "example.com?allowInsecure=true", "example.com?insecure=invalid",
-		"example.com?insecure=0&insecure=1", "example.com?pinSHA256=" + strings.Repeat("ab", 32),
+		"example.com?pinSHA256=" + strings.Repeat("ab", 32),
 		"example.com?insecure=1&pinSHA256=" + strings.Repeat("ab", 32),
 		"example.com?security=none", "example.com?security=reality",
 		"example.com?obfs=gecko&obfs-password=secret", "example.com?obfs=salamander",
@@ -124,14 +123,22 @@ func TestHysteria2RejectsInvalidOrUnsupportedLinks(t *testing.T) {
 			assert.NotContains(t, err.Error(), "private-password")
 		})
 	}
-	for _, value := range []string{"0", "false"} {
-		_, err := ConvertShareLinksToXrayJson("hy2://auth@host?insecure="+value, "")
+	for _, value := range []string{"0", "false", "1", "true", "invalid"} {
+		data, err := ConvertShareLinksToXrayJson("hy2://auth@host?insecure="+value, "")
 		require.NoError(t, err)
+		assert.NotContains(t, string(data), "allowInsecure")
+		requireProjectedOutboundsBuild(t, data)
+	}
+	for _, query := range []string{"allowInsecure=true", "allowInsecure=1", "insecure=0&insecure=1", "sni=first.example&sni=second.example"} {
+		data, err := ConvertShareLinksToXrayJson("hy2://auth@host?"+query, "")
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), "allowInsecure")
+		requireProjectedOutboundsBuild(t, data)
 	}
 }
 
 func TestHysteria2SubscriptionsKeepOrder(t *testing.T) {
-	text := "hy2://one@first.example#First\n" + ageTestShareLink + "\nhy2://bad@bad.example?insecure=1\nhysteria2://last@last.example#Last"
+	text := "hy2://one@first.example#First\n" + ageTestShareLink + "\nhy2://bad@bad.example?pinSHA256=bad\nhysteria2://last@last.example#Last"
 	for _, input := range []string{text, base64.StdEncoding.EncodeToString([]byte(text)), base64.RawURLEncoding.EncodeToString([]byte(text))} {
 		config, err := convertShareLinksWithKeyForTest(input, "")
 		require.NoError(t, err)

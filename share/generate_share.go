@@ -44,42 +44,30 @@ func ConvertXrayJsonToShareLinks(xrayBytes []byte) (string, error) {
 }
 
 func shareLink(proxy conf.OutboundDetourConfig) (*url.URL, error) {
-	if proxy.Protocol == "hysteria" {
-		return hysteria2ShareLink(proxy)
-	}
 	shareUrl := &url.URL{}
-
+	var err error
 	switch proxy.Protocol {
+	case "hysteria":
+		return hysteria2ShareLink(proxy)
+	case "wireguard":
+		return wireguardShareLink(proxy)
 	case "shadowsocks":
-		err := shadowsocksLink(proxy, shareUrl)
-		if err != nil {
-			return nil, err
-		}
+		err = shadowsocksLink(proxy, shareUrl)
 	case "vmess":
-		err := vmessLink(proxy, shareUrl)
-		if err != nil {
-			return nil, err
-		}
+		err = vmessLink(proxy, shareUrl)
 	case "vless":
-		err := vlessLink(proxy, shareUrl)
-		if err != nil {
-			return nil, err
-		}
+		err = vlessLink(proxy, shareUrl)
 	case "socks":
-		err := socksLink(proxy, shareUrl)
-		if err != nil {
-			return nil, err
-		}
+		err = socksLink(proxy, shareUrl)
 	case "trojan":
-		err := trojanLink(proxy, shareUrl)
-		if err != nil {
-			return nil, err
-		}
+		err = trojanLink(proxy, shareUrl)
 	default:
 		return nil, fmt.Errorf("unsupported outbound protocol %q", proxy.Protocol)
 	}
+	if err != nil {
+		return nil, err
+	}
 	streamSettingsQuery(proxy, shareUrl)
-
 	return shareUrl, nil
 }
 
@@ -216,9 +204,11 @@ func socksLink(proxy conf.OutboundDetourConfig, link *url.URL) error {
 	link.Scheme = "socks"
 
 	link.Host = host
-	password := fmt.Sprintf("%s:%s", settings.Username, settings.Password)
-	username := base64.StdEncoding.EncodeToString([]byte(password))
-	link.User = url.User(username)
+	if settings.Username != "" || settings.Password != "" {
+		password := fmt.Sprintf("%s:%s", settings.Username, settings.Password)
+		username := base64.StdEncoding.EncodeToString([]byte(password))
+		link.User = url.User(username)
+	}
 
 	return nil
 }

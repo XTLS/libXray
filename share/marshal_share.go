@@ -70,10 +70,21 @@ func projectShareOutbound(source map[string]any) (map[string]any, bool) {
 		copyShareFields(projectedSettings, settings, "address", "port", "id", "flow", "encryption")
 	case "socks":
 		copyShareFields(projectedSettings, settings, "address", "port", "user", "pass")
+	case "http":
+		if shareString(settings["address"]) == "" || emptyShareValue(settings["port"]) {
+			return nil, false
+		}
+		copyShareFields(projectedSettings, settings, "address", "port", "user", "pass", "headers")
 	case "trojan":
 		copyShareFields(projectedSettings, settings, "address", "port", "password")
 	case "hysteria":
 		copyShareFields(projectedSettings, settings, "version", "address", "port")
+	case "wireguard":
+		projectedWG, ok := projectShareWireGuardSettings(settings)
+		if !ok {
+			return nil, false
+		}
+		projectedSettings = projectedWG
 	default:
 		return nil, false
 	}
@@ -93,6 +104,32 @@ func projectShareOutbound(source map[string]any) (map[string]any, bool) {
 			projected["streamSettings"] = projectedStream
 		}
 	}
+	return projected, true
+}
+
+func projectShareWireGuardSettings(settings map[string]any) (map[string]any, bool) {
+	if settings == nil || shareString(settings["secretKey"]) == "" {
+		return nil, false
+	}
+	rawPeers, ok := settings["peers"].([]any)
+	if !ok || len(rawPeers) == 0 {
+		return nil, false
+	}
+	projectedPeers := make([]map[string]any, 0, len(rawPeers))
+	for _, item := range rawPeers {
+		peer, ok := shareObject(item)
+		if !ok || shareString(peer["publicKey"]) == "" || shareString(peer["endpoint"]) == "" {
+			return nil, false
+		}
+		projectedPeer := map[string]any{}
+		copyShareFields(projectedPeer, peer, "publicKey", "preSharedKey", "endpoint", "keepAlive", "allowedIPs")
+		projectedPeers = append(projectedPeers, projectedPeer)
+	}
+	projected := map[string]any{
+		"secretKey": settings["secretKey"],
+		"peers":     projectedPeers,
+	}
+	copyShareFields(projected, settings, "noKernelTun", "address", "mtu", "reserved", "remoteDNS")
 	return projected, true
 }
 
@@ -184,15 +221,22 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 	return projected, true
 }
 
+func resolveShareNetwork(network string) string {
+	if canonical, ok := canonicalShareNetwork(network); ok {
+		return canonical
+	}
+	return strings.ToLower(strings.TrimSpace(network))
+}
+
 func canonicalShareNetwork(network string) (string, bool) {
-	switch strings.ToLower(network) {
+	switch strings.ToLower(strings.TrimSpace(network)) {
 	case "", "raw", "tcp":
 		return "raw", true
 	case "kcp", "mkcp":
 		return "kcp", true
 	case "ws", "websocket":
 		return "ws", true
-	case "grpc":
+	case "grpc", "gun":
 		return "grpc", true
 	case "httpupgrade":
 		return "httpupgrade", true

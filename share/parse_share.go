@@ -3,7 +3,7 @@ package share
 import (
 	"encoding/base64"
 	"fmt"
-	"net/url"
+	"net"
 	"strconv"
 	"strings"
 
@@ -13,6 +13,11 @@ import (
 // FixWindowsReturn normalizes CRLF to LF.
 func FixWindowsReturn(text string) string {
 	return strings.ReplaceAll(text, "\r\n", "\n")
+}
+
+// stripUTF8BOM removes a leading UTF-8 BOM if present.
+func stripUTF8BOM(s string) string {
+	return strings.TrimPrefix(s, "\uFEFF")
 }
 
 // decodeBase64Text decodes standard or URL-safe base64 (with optional missing padding).
@@ -28,8 +33,19 @@ func decodeBase64Text(text string) (string, error) {
 	if b, err := base64.URLEncoding.DecodeString(text); err == nil {
 		return string(b), nil
 	}
-	// Normalize the URL-safe alphabet and restore missing padding.
-	s := strings.ReplaceAll(strings.ReplaceAll(text, "-", "+"), "_", "/")
+	// Normalize the URL-safe alphabet, strip embedded whitespace, and restore missing padding.
+	s := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n':
+			return -1
+		case '-':
+			return '+'
+		case '_':
+			return '/'
+		default:
+			return r
+		}
+	}, text)
 	if pad := len(s) % 4; pad != 0 {
 		s += strings.Repeat("=", 4-pad)
 	}
@@ -42,264 +58,136 @@ func decodeBase64Text(text string) (string, error) {
 
 // https://github.com/XTLS/Xray-core/discussions/716
 
-var shareSchemes = []string{
-	"vless://", "vmess://", "socks://", "ss://", "trojan://",
-	"hysteria2://", "hy2://",
+var shareSchemeParsers = map[string]func(string) (*conf.OutboundDetourConfig, error){
+	"vless":     parseVLessShareLink,
+	"vmess":     parseVMessShareLink,
+	"socks":     parseSocksShareLink,
+	"socks5":    parseSocksShareLink,
+	"ss":        parseShadowsocksShareLink,
+	"trojan":    parseTrojanShareLink,
+	"hysteria2": parseHysteria2Link,
+	"hy2":       parseHysteria2Link,
+	"wireguard": parseWireGuardShareLink,
+	"wg":        parseWireGuardShareLink,
+}
+
+func extractShareSchemeLine(raw string) (line, scheme string, ok bool) {
+	line = strings.TrimSpace(stripUTF8BOM(raw))
+	scheme, _, found := strings.Cut(line, "://")
+	if !found || scheme == "" || strings.ContainsAny(scheme, " \t#") {
+		return "", "", false
+	}
+	return line, strings.ToLower(scheme), true
 }
 
 func hasShareSchemeLine(text string) bool {
 	for raw := range strings.SplitSeq(text, "\n") {
-		line := strings.TrimSpace(raw)
-		for _, p := range shareSchemes {
-			if strings.HasPrefix(line, p) {
-				return true
-			}
+		_, scheme, ok := extractShareSchemeLine(raw)
+		if !ok {
+			continue
+		}
+		if _, supported := shareSchemeParsers[scheme]; supported {
+			return true
 		}
 	}
 	return false
 }
 
-type xrayShareLink struct {
-	link    *url.URL
-	rawText string
-}
-
 func parseOutboundShareLink(text string) (*conf.OutboundDetourConfig, error) {
-	if strings.HasPrefix(text, "hysteria2://") || strings.HasPrefix(text, "hy2://") {
-		return parseHysteria2Link(text)
+	scheme, _, found := strings.Cut(text, "://")
+	if !found || scheme == "" {
+		return nil, errInvalidShareURI
 	}
-	link, err := url.Parse(text)
-	if err != nil {
-		return nil, err
+	parser, ok := shareSchemeParsers[strings.ToLower(scheme)]
+	if !ok {
+		return nil, fmt.Errorf("unsupported link scheme: %s", scheme)
 	}
-	return (xrayShareLink{link: link, rawText: text}).outbound()
+	return parser(text)
 }
 
-func (proxy xrayShareLink) outbound() (*conf.OutboundDetourConfig, error) {
-	switch proxy.link.Scheme {
-	case "ss":
-		return proxy.shadowsocksOutbound()
-	case "vmess":
-		return proxy.vmessOutbound()
-	case "vless":
-		return proxy.vlessOutbound()
-	case "socks":
-		return proxy.socksOutbound()
-	case "trojan":
-		return proxy.trojanOutbound()
-	default:
-		return nil, fmt.Errorf("unsupported link: %s", proxy.rawText)
+func splitTrimmedCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
 	}
-}
-
-func (proxy xrayShareLink) shadowsocksOutbound() (*conf.OutboundDetourConfig, error) {
-	outbound := &conf.OutboundDetourConfig{}
-	outbound.Protocol = "shadowsocks"
-	setOutboundName(outbound, proxy.link.Fragment)
-
-	settings := &conf.ShadowsocksClientConfig{}
-	settings.Address = parseAddress(proxy.link.Hostname())
-	port, err := strconv.Atoi(proxy.link.Port())
-	if err != nil {
-		return nil, err
-	}
-	settings.Port = uint16(port)
-
-	cipher, password, err := parseShadowsocksUserInfo(proxy.link.User)
-	if err != nil {
-		return nil, err
-	}
-	settings.Cipher = cipher
-	settings.Password = password
-
-	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRawMessage
-
-	streamSettings, err := proxy.streamSettings(proxy.link)
-	if err != nil {
-		return nil, err
-	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
-}
-
-func parseShadowsocksUserInfo(user *url.Userinfo) (string, string, error) {
-	if user == nil {
-		return "", "", fmt.Errorf("missing shadowsocks user info")
-	}
-
-	// SIP002 plain user info uses method:password. net/url decodes the
-	// percent-encoded method and password independently.
-	if password, ok := user.Password(); ok {
-		cipher := user.Username()
-		if cipher == "" {
-			return "", "", fmt.Errorf("missing shadowsocks cipher")
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
 		}
-		return cipher, password, nil
 	}
-
-	decoded, err := decodeBase64Text(user.String())
-	if err != nil {
-		return "", "", err
-	}
-	cipher, password, ok := strings.Cut(decoded, ":")
-	if !ok || cipher == "" {
-		return "", "", fmt.Errorf("unsupported shadowsocks user info")
-	}
-	return cipher, password, nil
+	return out
 }
 
-func (proxy xrayShareLink) vmessOutbound() (*conf.OutboundDetourConfig, error) {
-	outbound := &conf.OutboundDetourConfig{}
-	outbound.Protocol = "vmess"
-	setOutboundName(outbound, proxy.link.Fragment)
-	query := proxy.link.Query()
-
-	settings := &conf.VMessOutboundConfig{}
-	settings.Address = parseAddress(proxy.link.Hostname())
-	port, err := strconv.Atoi(proxy.link.Port())
-	if err != nil {
-		return nil, err
+func parseSharePort(portStr string) (uint16, error) {
+	port, err := strconv.ParseUint(strings.TrimSpace(portStr), 10, 16)
+	if err != nil || port == 0 {
+		return 0, fmt.Errorf("invalid port: %q", portStr)
 	}
-	settings.Port = uint16(port)
-
-	id, err := url.QueryUnescape(proxy.link.User.String())
-	if err != nil {
-		return nil, err
-	}
-	settings.ID = id
-	if security := query.Get("encryption"); security != "" {
-		settings.Security = security
-	}
-
-	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRawMessage
-
-	streamSettings, err := proxy.streamSettings(proxy.link)
-	if err != nil {
-		return nil, err
-	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
+	return uint16(port), nil
 }
 
-func (proxy xrayShareLink) vlessOutbound() (*conf.OutboundDetourConfig, error) {
-	outbound := &conf.OutboundDetourConfig{}
-	outbound.Protocol = "vless"
-	setOutboundName(outbound, proxy.link.Fragment)
-	query := proxy.link.Query()
+func splitHostPortStrict(hostPort string) (string, uint16, error) {
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(hostPort))
+	if err != nil {
+		return "", 0, err
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", 0, fmt.Errorf("missing host")
+	}
+	port, err := parseSharePort(portStr)
+	if err != nil {
+		return "", 0, err
+	}
+	return host, port, nil
+}
 
-	settings := &conf.VLessOutboundConfig{}
-	settings.Address = parseAddress(proxy.link.Hostname())
-	port, err := strconv.Atoi(proxy.link.Port())
+func parseVLessShareLink(text string) (*conf.OutboundDetourConfig, error) {
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
 	}
-	settings.Port = uint16(port)
 
-	id, err := url.QueryUnescape(proxy.link.User.String())
-	if err != nil {
-		return nil, err
+	settings := &conf.VLessOutboundConfig{
+		Address: parseAddress(host),
+		Port:    port,
+		Id:      decodedUserInfo(parsed.URL),
 	}
-	settings.Id = id
-	if flow := query.Get("flow"); flow != "" {
+	if flow := strings.TrimSpace(parsed.Query.Get("flow")); flow != "" {
 		settings.Flow = flow
 	}
-	if enc := query.Get("encryption"); enc != "" {
-		settings.Encryption = enc
+	if enc := strings.TrimSpace(parsed.Query.Get("encryption")); enc != "" {
+		if strings.EqualFold(enc, "none") {
+			settings.Encryption = "none"
+		} else {
+			settings.Encryption = enc
+		}
 	} else {
 		settings.Encryption = "none"
 	}
 
-	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
+	streamSettings, err := streamSettingsFromParsedURI(parsed)
 	if err != nil {
 		return nil, err
 	}
-	outbound.Settings = &settingsRawMessage
-
-	streamSettings, err := proxy.streamSettings(proxy.link)
-	if err != nil {
-		return nil, err
-	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
+	return newShareOutbound("vless", parsed.Fragment, settings, streamSettings)
 }
 
-func (proxy xrayShareLink) socksOutbound() (*conf.OutboundDetourConfig, error) {
-	outbound := &conf.OutboundDetourConfig{}
-	outbound.Protocol = "socks"
-	setOutboundName(outbound, proxy.link.Fragment)
-
-	settings := &conf.SocksClientConfig{}
-	settings.Address = parseAddress(proxy.link.Hostname())
-	port, err := strconv.Atoi(proxy.link.Port())
+func parseTrojanShareLink(text string) (*conf.OutboundDetourConfig, error) {
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
 	}
-	settings.Port = uint16(port)
 
-	if userPassword := proxy.link.User.String(); userPassword != "" {
-		passwordText, err := decodeBase64Text(userPassword)
-		if err != nil {
-			return nil, err
-		}
-		pwConfig := strings.SplitN(passwordText, ":", 2)
-		if len(pwConfig) != 2 {
-			return nil, fmt.Errorf("unsupported socks link user:password: %s", passwordText)
-		}
-		settings.Username = pwConfig[0]
-		settings.Password = pwConfig[1]
+	settings := &conf.TrojanClientConfig{
+		Address:  parseAddress(host),
+		Port:     port,
+		Password: decodedUserInfo(parsed.URL),
 	}
 
-	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
+	streamSettings, err := streamSettingsFromParsedURI(parsed)
 	if err != nil {
 		return nil, err
 	}
-	outbound.Settings = &settingsRawMessage
-
-	streamSettings, err := proxy.streamSettings(proxy.link)
-	if err != nil {
-		return nil, err
-	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
-}
-
-func (proxy xrayShareLink) trojanOutbound() (*conf.OutboundDetourConfig, error) {
-	outbound := &conf.OutboundDetourConfig{}
-	outbound.Protocol = "trojan"
-	setOutboundName(outbound, proxy.link.Fragment)
-
-	settings := &conf.TrojanClientConfig{}
-	settings.Address = parseAddress(proxy.link.Hostname())
-	port, err := strconv.Atoi(proxy.link.Port())
-	if err != nil {
-		return nil, err
-	}
-	settings.Port = uint16(port)
-
-	password, err := url.QueryUnescape(proxy.link.User.String())
-	if err != nil {
-		return nil, err
-	}
-	settings.Password = password
-
-	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRawMessage
-
-	streamSettings, err := proxy.streamSettings(proxy.link)
-	if err != nil {
-		return nil, err
-	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
+	return newShareOutbound("trojan", parsed.Fragment, settings, streamSettings)
 }

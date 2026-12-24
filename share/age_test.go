@@ -134,6 +134,21 @@ func TestConvertShareLinksToXrayJsonSanitizesParserErrors(t *testing.T) {
 	}
 }
 
+func TestConvertShareLinksToXrayJsonStripsUTF8BOMBeforeAgeArmor(t *testing.T) {
+	pair, err := GenerateAgeKeyPair(AgeKeyTypeX25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	armored := encryptAgeForTest(t, pair, ageTestShareLink)
+	data, err := ConvertShareLinksToXrayJson("\uFEFF"+armored, pair.SecretKey)
+	if err != nil {
+		t.Fatalf("ConvertShareLinksToXrayJson with UTF-8 BOM + Age armor failed: %v", err)
+	}
+	if len(data) == 0 {
+		t.Fatal("expected non-empty outbound JSON")
+	}
+}
+
 func assertAgeRoundTrip(t *testing.T, pair *AgeKeyPair, plaintext string) {
 	t.Helper()
 	armored := encryptAgeForTest(t, pair, plaintext)
