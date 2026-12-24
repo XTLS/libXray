@@ -18,14 +18,14 @@ var errHysteria2Link = errors.New("unsupported or invalid Hysteria2 share link")
 // only that port component before parsing; split fragment and query first so
 // unescaped characters in remarks or query parameters never break parsing.
 func hysteria2URL(text string) (*parsedShareURI, conf.PortList, error) {
-	lowerScheme, authorityAndPath, rawQuery, fragment, ok := splitShareURIParts(text)
+	parts, ok := splitShareURIParts(text)
 	if !ok {
 		return nil, conf.PortList{}, errHysteria2Link
 	}
-	pathEnd := strings.IndexByte(authorityAndPath, '/')
-	authority, pathSuffix := authorityAndPath, ""
+	pathEnd := strings.IndexByte(parts.authorityAndPath, '/')
+	authority, pathSuffix := parts.authorityAndPath, ""
 	if pathEnd >= 0 {
-		authority, pathSuffix = authorityAndPath[:pathEnd], authorityAndPath[pathEnd:]
+		authority, pathSuffix = parts.authorityAndPath[:pathEnd], parts.authorityAndPath[pathEnd:]
 	}
 	user, hostPort := "", authority
 	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
@@ -54,12 +54,12 @@ func hysteria2URL(text string) (*parsedShareURI, conf.PortList, error) {
 	if err != nil {
 		return nil, conf.PortList{}, err
 	}
-	baseURI := lowerScheme + "://" + user + host + ":" + strconv.Itoa(int(ports.Range[0].From)) + pathSuffix
+	baseURI := parts.scheme + "://" + user + host + ":" + strconv.Itoa(int(ports.Range[0].From)) + pathSuffix
 	link, err := parseBaseURLWithRetry(baseURI)
 	if err != nil || link.Hostname() == "" || (link.Path != "" && link.Path != "/") {
 		return nil, conf.PortList{}, errHysteria2Link
 	}
-	return newParsedShareURI(lowerScheme, link, rawQuery, fragment), ports, nil
+	return newParsedShareURI(parts.scheme, link, parts.rawQuery, parts.fragment), ports, nil
 }
 
 func hysteria2Ports(text string) (conf.PortList, error) {

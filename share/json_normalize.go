@@ -272,6 +272,23 @@ func hasNonEmptyFieldFold(object map[string]any, fields ...string) bool {
 	return false
 }
 
+func normalizeLowerFieldFold(object map[string]any, key string) bool {
+	actualKey, val, ok := lookupKeyFold(object, key)
+	if !ok {
+		return false
+	}
+	raw := shareString(val)
+	if raw == "" {
+		return false
+	}
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	if normalized == raw {
+		return false
+	}
+	object[actualKey] = normalized
+	return true
+}
+
 func normalizeJSONStreamSettings(stream map[string]any, depth int) bool {
 	if depth > maxJSONNormalizeDepth {
 		return false
@@ -283,14 +300,15 @@ func normalizeJSONStreamSettings(stream map[string]any, depth int) bool {
 			changed = true
 		}
 	}
-	if secKey, val, ok := lookupKeyFold(stream, "security"); ok {
-		if sec := shareString(val); sec != "" {
-			normalized := strings.ToLower(strings.TrimSpace(sec))
-			if normalized != sec {
-				stream[secKey] = normalized
-				changed = true
-			}
+	if gunKey, gunVal, hasGun := lookupKeyFold(stream, "gunSettings"); hasGun {
+		if _, _, hasGrpc := lookupKeyFold(stream, "grpcSettings"); !hasGrpc && gunVal != nil {
+			stream["grpcSettings"] = gunVal
 		}
+		delete(stream, gunKey)
+		changed = true
+	}
+	if normalizeLowerFieldFold(stream, "security") {
+		changed = true
 	}
 
 	if _, tls, ok := lookupObjectFold(stream, "tlsSettings"); ok {
@@ -340,14 +358,8 @@ func normalizeJSONXHTTPSettings(xhttp map[string]any, depth int) bool {
 		return false
 	}
 	changed := false
-	if modeKey, val, ok := lookupKeyFold(xhttp, "mode"); ok {
-		if mode := shareString(val); mode != "" {
-			norm := strings.ToLower(strings.TrimSpace(mode))
-			if norm != mode {
-				xhttp[modeKey] = norm
-				changed = true
-			}
-		}
+	if normalizeLowerFieldFold(xhttp, "mode") {
+		changed = true
 	}
 	if liftAndStripTransportHeaderHost(xhttp) {
 		changed = true
@@ -358,8 +370,8 @@ func normalizeJSONXHTTPSettings(xhttp map[string]any, depth int) bool {
 		}
 	}
 	if _, extra, ok := lookupObjectFold(xhttp, "extra"); ok {
-		// extra belongs to the same stream hop; only downloadSettings or nested
-		// extra hops increment depth.
+		// extra belongs to the same stream hop; only downloadSettings hops
+		// increment depth.
 		liftedHost, extraChanged := normalizeJSONXHTTPExtraObject(extra, depth)
 		if extraChanged {
 			changed = true
@@ -389,15 +401,6 @@ func normalizeJSONXHTTPExtraObject(extra map[string]any, depth int) (string, boo
 	if _, dl, ok := lookupObjectFold(extra, "downloadSettings"); ok {
 		if normalizeJSONStreamSettings(dl, depth+1) {
 			changed = true
-		}
-	}
-	if _, nestedExtra, ok := lookupObjectFold(extra, "extra"); ok {
-		nestedHost, nestedChanged := normalizeJSONXHTTPExtraObject(nestedExtra, depth+1)
-		if nestedChanged {
-			changed = true
-		}
-		if liftedHost == "" {
-			liftedHost = nestedHost
 		}
 	}
 	return liftedHost, changed

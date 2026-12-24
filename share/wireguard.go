@@ -101,7 +101,7 @@ func parseWireGuardShareLink(text string) (*conf.OutboundDetourConfig, error) {
 	}
 
 	endpoint := net.JoinHostPort(host, strconv.Itoa(int(port)))
-	return buildWireGuardOutbound(parsed.Fragment, wireGuardSettingsJSON{
+	return newShareOutbound("wireguard", parsed.Fragment, wireGuardSettingsJSON{
 		SecretKey: secretKey,
 		Address:   addresses,
 		Peers: []wireGuardPeerJSON{{
@@ -114,14 +114,6 @@ func parseWireGuardShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		Reserved:  reserved,
 		RemoteDNS: dns,
 	}, stream)
-}
-
-func buildWireGuardOutbound(
-	name string,
-	settings wireGuardSettingsJSON,
-	stream *conf.StreamConfig,
-) (*conf.OutboundDetourConfig, error) {
-	return newShareOutbound("wireguard", name, settings, stream)
 }
 
 func looksLikeWireGuardConfig(text string) bool {
@@ -227,7 +219,8 @@ func parseWireGuardConfig(text string) ([]conf.OutboundDetourConfig, error) {
 		}
 		allowedIPs := splitTrimmedCSV(peer["allowedips"])
 
-		ob, err := buildWireGuardOutbound(
+		ob, err := newShareOutbound(
+			"wireguard",
 			fmt.Sprintf("WireGuard Peer %d", i+1),
 			wireGuardSettingsJSON{
 				SecretKey: privateKey,
@@ -319,7 +312,9 @@ func parseWireGuardReserved(raw string) ([]int, error) {
 		}
 		out := make([]int, 3)
 		for i, p := range parts {
-			val, err := strconv.ParseUint(strings.TrimSpace(p), 10, 8)
+			// Form encoders emit spaces after commas as '+' (e.g. "1,+2,+3");
+			// comma-separated byte lists never contain literal '+' signs.
+			val, err := strconv.ParseUint(strings.Trim(p, " \t+"), 10, 8)
 			if err != nil {
 				return nil, errWireGuardLink
 			}
@@ -332,19 +327,6 @@ func parseWireGuardReserved(raw string) ([]int, error) {
 		return nil, errWireGuardLink
 	}
 	return []int{int(decoded[0]), int(decoded[1]), int(decoded[2])}, nil
-}
-
-func splitTrimmedCSV(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var out []string
-	for part := range strings.SplitSeq(raw, ",") {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
 }
 
 func filterValidIPs(values []string) []string {
@@ -372,9 +354,20 @@ func wireguardShareLink(proxy conf.OutboundDetourConfig) (*url.URL, error) {
 	if peer == nil || strings.TrimSpace(peer.PublicKey) == "" || strings.TrimSpace(peer.Endpoint) == "" {
 		return nil, errWireGuardLink
 	}
-	for _, allowed := range peer.AllowedIPs {
-		trimmed := strings.TrimSpace(allowed)
-		if trimmed != "" && trimmed != "0.0.0.0/0" && trimmed != "::/0" && trimmed != "::0/0" {
+	if len(peer.AllowedIPs) > 0 {
+		hasV4, hasV6 := false, false
+		for _, allowed := range peer.AllowedIPs {
+			switch strings.TrimSpace(allowed) {
+			case "":
+			case "0.0.0.0/0":
+				hasV4 = true
+			case "::/0", "::0/0":
+				hasV6 = true
+			default:
+				return nil, errWireGuardLink
+			}
+		}
+		if (hasV4 || hasV6) && !(hasV4 && hasV6) {
 			return nil, errWireGuardLink
 		}
 	}

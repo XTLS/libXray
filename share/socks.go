@@ -16,9 +16,8 @@ func parseSocksShareLink(text string) (*conf.OutboundDetourConfig, error) {
 	// Only attempt the legacy full-Base64 form when no '@' appears before '?'/'#'.
 	// Standard URIs with '@' must never fall back to legacy parsing, which would
 	// strip query parameters (such as TLS/transport settings) and credentials.
-	encodedPart, _, _, _, ok := peelLegacyShareLink(text)
-	if ok && !strings.ContainsRune(encodedPart, '@') {
-		if outbound, err := parseSocksLegacyLink(text); err == nil {
+	if parts, ok := peelLegacyShareLink(text); ok && !strings.ContainsRune(parts.encoded, '@') {
+		if outbound, err := parseSocksLegacyLink(parts); err == nil {
 			return outbound, nil
 		}
 	}
@@ -41,20 +40,16 @@ func parseSocksStandardLink(text string) (*conf.OutboundDetourConfig, error) {
 	return buildSocksOutbound(parsed.Fragment, host, port, username, password, stream)
 }
 
-func parseSocksLegacyLink(text string) (*conf.OutboundDetourConfig, error) {
-	encodedPart, _, fragment, _, ok := peelLegacyShareLink(text)
-	if !ok || strings.ContainsRune(encodedPart, '@') {
-		return nil, errInvalidShareURI
-	}
-	decoded, err := decodeBase64Text(encodedPart)
+func parseSocksLegacyLink(parts legacyShareParts) (*conf.OutboundDetourConfig, error) {
+	decoded, err := decodeBase64Text(parts.encoded)
 	if err != nil {
 		return nil, err
 	}
-	username, password, host, port, err := splitLegacyUserHostPort(decoded, userInfoOptional)
+	creds, err := splitLegacyUserHostPort(decoded, userInfoOptional)
 	if err != nil {
 		return nil, err
 	}
-	return buildSocksOutbound(fragment, host, port, username, password, nil)
+	return buildSocksOutbound(parts.fragment, creds.host, creds.port, creds.left, creds.right, nil)
 }
 
 func buildSocksOutbound(

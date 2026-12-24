@@ -10,21 +10,28 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 )
 
+// unquoteJSONString decodes a JSON string token according to RFC 8259 (unlike
+// strconv.Unquote, it accepts valid JSON escapes such as \/ and UTF-16
+// surrogate pairs).
+func unquoteJSONString(data []byte) (string, bool) {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
 // flexInt accepts JSON numbers or quoted numeric strings (and empty string as
 // 0), matching v2rayN's JsonNumberHandling.AllowReadingFromString.
 type flexInt int
 
 func (v *flexInt) UnmarshalJSON(data []byte) error {
 	trimmed := strings.TrimSpace(string(data))
-	if trimmed == "" || trimmed == "null" || trimmed == `""` {
+	if trimmed == "" || trimmed == "null" {
 		*v = 0
 		return nil
 	}
-	if strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
-		unquoted, err := strconv.Unquote(trimmed)
-		if err != nil {
-			return err
-		}
+	if unquoted, ok := unquoteJSONString(data); ok {
 		trimmed = strings.TrimSpace(unquoted)
 		if trimmed == "" {
 			*v = 0

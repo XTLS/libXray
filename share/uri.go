@@ -23,19 +23,29 @@ type parsedShareURI struct {
 	Fragment string
 }
 
+type splitURIParts struct {
+	scheme           string
+	authorityAndPath string
+	rawQuery         string
+	fragment         string
+}
+
 // splitShareURIParts performs pre-parse splitting and userinfo sanitization:
 // splits #fragment, validates scheme://, splits ?query, and escapes bare '/'
 // inside userinfo before '@' so url.Parse never misinterprets Base64 keys.
-func splitShareURIParts(raw string) (lowerScheme, authorityAndPath, rawQuery, fragment string, ok bool) {
+func splitShareURIParts(raw string) (splitURIParts, bool) {
 	mainPart, fragment := splitShareFragment(raw)
 	scheme, rest, found := strings.Cut(mainPart, "://")
 	if !found || scheme == "" {
-		return "", "", "", "", false
+		return splitURIParts{}, false
 	}
-	lowerScheme = strings.ToLower(scheme)
-	authorityAndPath, rawQuery, _ = strings.Cut(rest, "?")
-	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
-	return lowerScheme, authorityAndPath, rawQuery, fragment, true
+	authorityAndPath, rawQuery, _ := strings.Cut(rest, "?")
+	return splitURIParts{
+		scheme:           strings.ToLower(scheme),
+		authorityAndPath: escapeUserInfoSlash(authorityAndPath),
+		rawQuery:         rawQuery,
+		fragment:         fragment,
+	}, true
 }
 
 // parseShareURI parses a share-link URI with tolerant handling for real-world
@@ -47,15 +57,15 @@ func splitShareURIParts(raw string) (lowerScheme, authorityAndPath, rawQuery, fr
 //   - normalizes the scheme to lowercase;
 //   - preserves '+' in userinfo and tolerates unescaped '%' in authority.
 func parseShareURI(raw string) (*parsedShareURI, error) {
-	lowerScheme, authorityAndPath, rawQuery, fragment, ok := splitShareURIParts(raw)
+	parts, ok := splitShareURIParts(raw)
 	if !ok {
 		return nil, &url.Error{Op: "parse", URL: raw, Err: errInvalidShareURI}
 	}
-	parsed, err := parseBaseURLWithRetry(lowerScheme + "://" + authorityAndPath)
+	parsed, err := parseBaseURLWithRetry(parts.scheme + "://" + parts.authorityAndPath)
 	if err != nil {
 		return nil, err
 	}
-	return newParsedShareURI(lowerScheme, parsed, rawQuery, fragment), nil
+	return newParsedShareURI(parts.scheme, parsed, parts.rawQuery, parts.fragment), nil
 }
 
 // parseShareURIHostPort parses raw with parseShareURI and validates a non-empty
@@ -155,40 +165,62 @@ func parseUserPassUserInfo(user *url.Userinfo, req userInfoRequirement) (string,
 	return left, right, nil
 }
 
+type legacyShareParts struct {
+	encoded  string
+	rawQuery string
+	fragment string
+}
+
 // peelLegacyShareLink strips "scheme://", "#fragment", optional "?query",
 // surrounding whitespace, and trailing slashes from legacy Base64 share links
 // (such as legacy vmess://, ss://, and socks://).
-func peelLegacyShareLink(raw string) (encoded, rawQuery, fragment string, hasQuery, ok bool) {
+func peelLegacyShareLink(raw string) (legacyShareParts, bool) {
 	_, rest, found := strings.Cut(raw, "://")
 	if !found {
-		return "", "", "", false, false
+		return legacyShareParts{}, false
 	}
 	body, fragment := splitShareFragment(rest)
-	encodedPart, rawQuery, hasQuery := strings.Cut(body, "?")
-	encoded = strings.TrimRight(strings.TrimSpace(encodedPart), "/")
+	encodedPart, rawQuery, _ := strings.Cut(body, "?")
+	encoded := strings.TrimRight(strings.TrimSpace(encodedPart), "/")
 	if encoded == "" {
-		return "", "", "", false, false
+		return legacyShareParts{}, false
 	}
-	return encoded, rawQuery, fragment, hasQuery, true
+	return legacyShareParts{
+		encoded:  encoded,
+		rawQuery: rawQuery,
+		fragment: fragment,
+	}, true
+}
+
+type legacyUserHostPort struct {
+	left  string
+	right string
+	host  string
+	port  uint16
 }
 
 // splitLegacyUserHostPort parses a decoded "left:right@host:port" payload,
 // splitting on the last '@' because passwords may contain '@'.
-func splitLegacyUserHostPort(decoded string, req userInfoRequirement) (left, right, host string, port uint16, err error) {
+func splitLegacyUserHostPort(decoded string, req userInfoRequirement) (legacyUserHostPort, error) {
 	requireBoth := req == userInfoRequireBoth
 	at := strings.LastIndexByte(decoded, '@')
 	if at <= 0 || at == len(decoded)-1 {
-		return "", "", "", 0, errInvalidShareURI
+		return legacyUserHostPort{}, errInvalidShareURI
 	}
 	left, right, ok := strings.Cut(decoded[:at], ":")
 	if !ok || (requireBoth && (left == "" || right == "")) {
-		return "", "", "", 0, fmt.Errorf("invalid legacy userinfo")
+		return legacyUserHostPort{}, fmt.Errorf("invalid legacy userinfo")
 	}
-	host, port, err = splitHostPortStrict(decoded[at+1:])
+	host, port, err := splitHostPortStrict(decoded[at+1:])
 	if err != nil {
-		return "", "", "", 0, err
+		return legacyUserHostPort{}, err
 	}
-	return left, right, host, port, nil
+	return legacyUserHostPort{
+		left:  left,
+		right: right,
+		host:  host,
+		port:  port,
+	}, nil
 }
 
 type shareQuery struct {

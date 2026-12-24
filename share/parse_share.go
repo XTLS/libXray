@@ -71,14 +71,22 @@ var shareSchemeParsers = map[string]func(string) (*conf.OutboundDetourConfig, er
 	"wg":        parseWireGuardShareLink,
 }
 
+func extractShareSchemeLine(raw string) (line, scheme string, ok bool) {
+	line = strings.TrimSpace(stripUTF8BOM(raw))
+	scheme, _, found := strings.Cut(line, "://")
+	if !found || scheme == "" || strings.ContainsAny(scheme, " \t#") {
+		return "", "", false
+	}
+	return line, strings.ToLower(scheme), true
+}
+
 func hasShareSchemeLine(text string) bool {
 	for raw := range strings.SplitSeq(text, "\n") {
-		line := strings.TrimSpace(stripUTF8BOM(raw))
-		scheme, _, found := strings.Cut(line, "://")
-		if !found || scheme == "" || strings.ContainsAny(scheme, " \t#") {
+		_, scheme, ok := extractShareSchemeLine(raw)
+		if !ok {
 			continue
 		}
-		if _, ok := shareSchemeParsers[strings.ToLower(scheme)]; ok {
+		if _, supported := shareSchemeParsers[scheme]; supported {
 			return true
 		}
 	}
@@ -95,6 +103,19 @@ func parseOutboundShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		return nil, fmt.Errorf("unsupported link scheme: %s", scheme)
 	}
 	return parser(text)
+}
+
+func splitTrimmedCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func parseSharePort(portStr string) (uint16, error) {

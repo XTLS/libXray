@@ -3,7 +3,6 @@ package share
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/xtls/xray-core/infra/conf"
@@ -18,9 +17,8 @@ type vmessTLSField string
 
 func (v *vmessTLSField) UnmarshalJSON(data []byte) error {
 	trimmed := strings.TrimSpace(string(data))
-	var s string
-	if err := json.Unmarshal(data, &s); err == nil {
-		trimmed = strings.TrimSpace(s)
+	if unquoted, ok := unquoteJSONString(data); ok {
+		trimmed = strings.TrimSpace(unquoted)
 	}
 	lower := strings.ToLower(trimmed)
 	switch lower {
@@ -100,11 +98,11 @@ func parseStdVMessLink(text string) (*conf.OutboundDetourConfig, error) {
 }
 
 func parseLegacyVMessLink(text string) (*conf.OutboundDetourConfig, error) {
-	encoded, _, fragment, _, ok := peelLegacyShareLink(text)
+	parts, ok := peelLegacyShareLink(text)
 	if !ok {
 		return nil, errInvalidShareURI
 	}
-	decoded, err := decodeBase64Text(encoded)
+	decoded, err := decodeBase64Text(parts.encoded)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +117,7 @@ func parseLegacyVMessLink(text string) (*conf.OutboundDetourConfig, error) {
 
 	name := strings.TrimSpace(qr.Ps)
 	if name == "" {
-		name = fragment
+		name = parts.fragment
 	}
 
 	settings := &conf.VMessOutboundConfig{
@@ -171,7 +169,7 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 				}
 			}
 			if tlsSettings.ServerName == "" {
-				tlsSettings.ServerName = strings.TrimSpace(qr.Add)
+				tlsSettings.ServerName = strings.Trim(strings.TrimSpace(qr.Add), "[]")
 			}
 		}
 		streamSettings.TLSSettings = tlsSettings
@@ -218,13 +216,11 @@ func transportFieldsFromVMessQR(qr vmessQRCode) shareTransportFields {
 
 func rawJSONFieldToString(raw json.RawMessage) string {
 	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" || trimmed == `""` {
+	if trimmed == "" || trimmed == "null" {
 		return ""
 	}
-	if strings.HasPrefix(trimmed, `"`) {
-		if unquoted, err := strconv.Unquote(trimmed); err == nil {
-			return strings.TrimSpace(unquoted)
-		}
+	if unquoted, ok := unquoteJSONString(raw); ok {
+		return strings.TrimSpace(unquoted)
 	}
 	return trimmed
 }

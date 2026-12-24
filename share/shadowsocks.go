@@ -12,45 +12,39 @@ import (
 func parseShadowsocksShareLink(text string) (*conf.OutboundDetourConfig, error) {
 	// Align with v2rayN ShadowsocksFmt.Resolve: try legacy full-Base64 first
 	// when no '@' is outside Base64, otherwise SIP002.
-	body, _ := splitShareFragment(text)
-	_, rest, found := strings.Cut(body, "://")
-	if !found {
+	parts, ok := peelLegacyShareLink(text)
+	if !ok {
 		return nil, errInvalidShareURI
 	}
-	beforeQuery, _, _ := strings.Cut(rest, "?")
-	if !strings.ContainsRune(beforeQuery, '@') {
-		if outbound, err := parseShadowsocksLegacyLink(text); err == nil {
+	if !strings.ContainsRune(parts.encoded, '@') {
+		if outbound, err := parseShadowsocksLegacyLink(parts); err == nil {
 			return outbound, nil
 		}
 	}
 	return parseShadowsocksSIP002Link(text)
 }
 
-func parseShadowsocksLegacyLink(text string) (*conf.OutboundDetourConfig, error) {
-	encodedPart, rawQuery, fragment, hasQuery, ok := peelLegacyShareLink(text)
-	if !ok {
-		return nil, errInvalidShareURI
-	}
-	decoded, err := decodeBase64Text(encodedPart)
+func parseShadowsocksLegacyLink(parts legacyShareParts) (*conf.OutboundDetourConfig, error) {
+	decoded, err := decodeBase64Text(parts.encoded)
 	if err != nil {
 		return nil, err
 	}
-	cipher, password, host, port, err := splitLegacyUserHostPort(decoded, userInfoRequireBoth)
+	creds, err := splitLegacyUserHostPort(decoded, userInfoRequireBoth)
 	if err != nil {
 		return nil, err
 	}
 
 	var stream *conf.StreamConfig
-	if hasQuery && rawQuery != "" {
-		q := parseShareQuery(rawQuery)
-		if q.Has("plugin") {
-			stream, err = parseShadowsocksPlugin(q.GetPercentDecoded("plugin"), host)
+	if parts.rawQuery != "" {
+		q := parseShareQuery(parts.rawQuery)
+		if plugin := strings.TrimSpace(q.GetPercentDecoded("plugin")); plugin != "" {
+			stream, err = parseShadowsocksPlugin(plugin, creds.host)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	return buildShadowsocksOutbound(fragment, host, port, cipher, password, stream)
+	return buildShadowsocksOutbound(parts.fragment, creds.host, creds.port, creds.left, creds.right, stream)
 }
 
 func parseShadowsocksSIP002Link(text string) (*conf.OutboundDetourConfig, error) {
@@ -64,8 +58,8 @@ func parseShadowsocksSIP002Link(text string) (*conf.OutboundDetourConfig, error)
 	}
 
 	var stream *conf.StreamConfig
-	if parsed.Query.Has("plugin") {
-		stream, err = parseShadowsocksPlugin(parsed.Query.GetPercentDecoded("plugin"), host)
+	if plugin := strings.TrimSpace(parsed.Query.GetPercentDecoded("plugin")); plugin != "" {
+		stream, err = parseShadowsocksPlugin(plugin, host)
 		if err != nil {
 			return nil, err
 		}

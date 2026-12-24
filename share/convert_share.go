@@ -87,10 +87,9 @@ func parseShareCandidates(links string, allowBase64 bool) (*conf.Config, error) 
 	}
 	if hasShareSchemeLine(text) {
 		for raw := range strings.SplitSeq(text, "\n") {
-			line := strings.TrimSpace(stripUTF8BOM(raw))
 			// Ignore subscription comments and text headers.
-			scheme, _, found := strings.Cut(line, "://")
-			if !found || strings.ContainsAny(scheme, " \t#") {
+			line, _, ok := extractShareSchemeLine(raw)
+			if !ok {
 				continue
 			}
 			outbound, err := parseOutboundShareLink(line)
