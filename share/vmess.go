@@ -10,7 +10,10 @@ import (
 )
 
 // vmessTLSField tolerates string, boolean, and numeric JSON representations of
-// the legacy VMess QR "tls" field (e.g. "tls", "", "none", "false", false, true, 0).
+// the legacy VMess QR "tls" field. Explicit off values ("", "null", "none",
+// "false", "0") map to "" (plaintext), "tls"/"true"/"1" map to "tls", and
+// unknown/removed security values (such as "xtls" or "reality") are preserved
+// so Xray-core's StreamConfig.Build() rejects them instead of downgrading.
 type vmessTLSField string
 
 func (v *vmessTLSField) UnmarshalJSON(data []byte) error {
@@ -19,11 +22,14 @@ func (v *vmessTLSField) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &s); err == nil {
 		trimmed = strings.TrimSpace(s)
 	}
-	switch strings.ToLower(trimmed) {
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "", "null", "none", "false", "0":
+		*v = ""
 	case "tls", "true", "1":
 		*v = "tls"
 	default:
-		*v = ""
+		*v = vmessTLSField(lower)
 	}
 	return nil
 }
@@ -79,36 +85,26 @@ func parseStdVMessLink(text string) (*conf.OutboundDetourConfig, error) {
 		return nil, fmt.Errorf("missing vmess id")
 	}
 
-	outbound := &conf.OutboundDetourConfig{Protocol: "vmess"}
-	setOutboundName(outbound, parsed.Fragment)
-
 	settings := &conf.VMessOutboundConfig{
 		Address:  parseAddress(host),
 		Port:     port,
 		ID:       id,
 		Security: normalizeVMessSecurity(parsed.Query.Get("encryption"), false),
 	}
-	settingsRaw, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRaw
 
 	streamSettings, err := streamSettingsFromParsedURI(parsed)
 	if err != nil {
 		return nil, err
 	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
+	return newShareOutbound("vmess", parsed.Fragment, settings, streamSettings)
 }
 
 func parseLegacyVMessLink(text string) (*conf.OutboundDetourConfig, error) {
-	_, rest, found := strings.Cut(text, "://")
-	if !found {
+	encoded, _, fragment, _, ok := peelLegacyShareLink(text)
+	if !ok {
 		return nil, errInvalidShareURI
 	}
-	body, fragment := splitShareFragment(rest)
-	decoded, err := decodeBase64Text(strings.TrimSpace(body))
+	decoded, err := decodeBase64Text(encoded)
 	if err != nil {
 		return nil, err
 	}
@@ -121,12 +117,10 @@ func parseLegacyVMessLink(text string) (*conf.OutboundDetourConfig, error) {
 		return nil, fmt.Errorf("invalid legacy vmess link")
 	}
 
-	outbound := &conf.OutboundDetourConfig{Protocol: "vmess"}
 	name := strings.TrimSpace(qr.Ps)
 	if name == "" {
 		name = fragment
 	}
-	setOutboundName(outbound, name)
 
 	settings := &conf.VMessOutboundConfig{
 		Address:  parseAddress(strings.TrimSpace(qr.Add)),
@@ -134,18 +128,12 @@ func parseLegacyVMessLink(text string) (*conf.OutboundDetourConfig, error) {
 		ID:       strings.TrimSpace(qr.ID),
 		Security: normalizeVMessSecurity(qr.Scy, true),
 	}
-	settingsRaw, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRaw
 
 	streamSettings, err := buildVMessQRStream(qr)
 	if err != nil {
 		return nil, err
 	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
+	return newShareOutbound("vmess", name, settings, streamSettings)
 }
 
 func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
@@ -155,11 +143,9 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 		return nil, err
 	}
 
-	// Align with v2rayN: only explicit "tls" enables TLS; empty, "none",
-	// "false", "0", etc. remain plaintext.
-	security := "none"
-	if strings.EqualFold(strings.TrimSpace(string(qr.TLS)), "tls") {
-		security = "tls"
+	security := strings.TrimSpace(string(qr.TLS))
+	if security == "" {
+		security = "none"
 	}
 	streamSettings.Security = security
 
@@ -175,10 +161,13 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 			tlsSettings.ALPN = new(conf.StringList(strings.Split(alpn, ",")))
 		}
 		if tlsSettings.ServerName == "" {
+			// Align with v2rayN: when SNI is omitted on legacy VMess QR links,
+			// fall back to the first comma-separated host for raw/ws/httpupgrade/xhttp/grpc,
+			// then fall back to add.
 			switch fields.Network {
-			case "ws", "httpupgrade", "xhttp":
-				if host := strings.TrimSpace(qr.Host); host != "" {
-					tlsSettings.ServerName = host
+			case "raw", "ws", "httpupgrade", "xhttp", "grpc":
+				if hosts := splitTrimmedCSV(qr.Host); len(hosts) > 0 {
+					tlsSettings.ServerName = hosts[0]
 				}
 			}
 			if tlsSettings.ServerName == "" {

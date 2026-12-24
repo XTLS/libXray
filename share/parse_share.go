@@ -127,9 +127,6 @@ func parseVLessShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		return nil, err
 	}
 
-	outbound := &conf.OutboundDetourConfig{Protocol: "vless"}
-	setOutboundName(outbound, parsed.Fragment)
-
 	settings := &conf.VLessOutboundConfig{
 		Address: parseAddress(host),
 		Port:    port,
@@ -148,18 +145,11 @@ func parseVLessShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		settings.Encryption = "none"
 	}
 
-	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRawMessage
-
 	streamSettings, err := streamSettingsFromParsedURI(parsed)
 	if err != nil {
 		return nil, err
 	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
+	return newShareOutbound("vless", parsed.Fragment, settings, streamSettings)
 }
 
 func parseTrojanShareLink(text string) (*conf.OutboundDetourConfig, error) {
@@ -168,25 +158,15 @@ func parseTrojanShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		return nil, err
 	}
 
-	outbound := &conf.OutboundDetourConfig{Protocol: "trojan"}
-	setOutboundName(outbound, parsed.Fragment)
-
 	settings := &conf.TrojanClientConfig{
 		Address:  parseAddress(host),
 		Port:     port,
 		Password: decodedUserInfo(parsed.URL),
 	}
 
-	settingsRawMessage, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRawMessage
-
 	streamSettings, err := streamSettingsFromParsedURI(parsed)
 	if err != nil {
 		return nil, err
 	}
-	outbound.StreamSetting = streamSettings
-	return outbound, nil
+	return newShareOutbound("trojan", parsed.Fragment, settings, streamSettings)
 }

@@ -73,19 +73,19 @@ func parseSecurityFromParsedURI(parsed *parsedShareURI, streamSettings *conf.Str
 	tlsSettings.ServerName = sni
 	realitySettings.ServerName = sni
 
-	tlsSettings.ECHConfigList = strings.TrimSpace(query.GetRawDecoded("ech"))
-	tlsSettings.PinnedPeerCertSha256 = strings.TrimSpace(query.GetRawDecoded("pcs"))
-	tlsSettings.VerifyPeerCertByName = strings.TrimSpace(query.GetRawDecoded("vcn"))
+	tlsSettings.ECHConfigList = strings.TrimSpace(query.GetPercentDecoded("ech"))
+	tlsSettings.PinnedPeerCertSha256 = strings.TrimSpace(query.GetPercentDecoded("pcs"))
+	tlsSettings.VerifyPeerCertByName = strings.TrimSpace(query.GetPercentDecoded("vcn"))
 
 	if alpn := strings.TrimSpace(query.Get("alpn")); alpn != "" {
 		tlsSettings.ALPN = new(conf.StringList(strings.Split(alpn, ",")))
 	}
 
-	pbk := normalizeRealityPublicKey(query.GetRawDecoded("pbk"))
+	pbk := normalizeRealityPublicKey(query.GetPercentDecoded("pbk"))
 	realitySettings.Password = pbk
 	realitySettings.PublicKey = pbk
 	realitySettings.ShortId = strings.TrimSpace(query.Get("sid"))
-	realitySettings.Mldsa65Verify = strings.TrimSpace(query.GetRawDecoded("pqv"))
+	realitySettings.Mldsa65Verify = strings.TrimSpace(query.GetPercentDecoded("pqv"))
 	realitySettings.SpiderX = query.Get("spx")
 
 	security := strings.ToLower(strings.TrimSpace(query.Get("security")))

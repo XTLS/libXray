@@ -167,20 +167,15 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 	case "kcp":
 		projectShareTransportSettings(projected, source, "kcpSettings", "mtu", "tti")
 	case "ws":
-		projectShareHostPathTransport(projected, source, "wsSettings")
+		projectShareTransportSettings(projected, source, "wsSettings", "host", "path")
 	case "grpc":
 		projectShareTransportSettings(projected, source, "grpcSettings", "authority", "serviceName", "multiMode")
 	case "httpupgrade":
-		projectShareHostPathTransport(projected, source, "httpupgradeSettings")
+		projectShareTransportSettings(projected, source, "httpupgradeSettings", "host", "path")
 	case "xhttp":
 		if settings, ok := firstShareObject(source, "xhttpSettings", "splithttpSettings"); ok {
 			value := map[string]any{}
 			copyShareFields(value, settings, "host", "path", "mode", "extra")
-			if shareString(value["host"]) == "" {
-				if host := extractHeaderHost(settings); host != "" {
-					value["host"] = host
-				}
-			}
 			if len(value) > 0 {
 				projected["xhttpSettings"] = value
 			}
@@ -197,7 +192,6 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 				"serverName", "alpn", "fingerprint", "echConfigList",
 				"pinnedPeerCertSha256", "verifyPeerCertByName",
 			)
-			normalizeFingerprintField(value)
 			if len(value) > 0 {
 				projected["tlsSettings"] = value
 			}
@@ -208,11 +202,10 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 			copyShareFields(value, settings,
 				"serverName", "fingerprint", "shortId", "mldsa65Verify", "spiderX",
 			)
-			normalizeFingerprintField(value)
 			if password := shareString(settings["password"]); password != "" {
-				value["password"] = normalizeRealityPublicKey(password)
+				value["password"] = password
 			} else if publicKey := shareString(settings["publicKey"]); publicKey != "" {
-				value["password"] = normalizeRealityPublicKey(publicKey)
+				value["password"] = publicKey
 			}
 			if len(value) > 0 {
 				projected["realitySettings"] = value
@@ -226,23 +219,6 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 		}
 	}
 	return projected, true
-}
-
-func projectShareHostPathTransport(projected, source map[string]any, field string) {
-	settings, ok := shareObject(source[field])
-	if !ok {
-		return
-	}
-	value := map[string]any{}
-	copyShareFields(value, settings, "host", "path")
-	if shareString(value["host"]) == "" {
-		if host := extractHeaderHost(settings); host != "" {
-			value["host"] = host
-		}
-	}
-	if len(value) > 0 {
-		projected[field] = value
-	}
 }
 
 func resolveShareNetwork(network string) string {

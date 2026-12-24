@@ -75,6 +75,24 @@ func isMissingAddress(address conf.Address) bool {
 	return address.Address == nil || strings.TrimSpace(address.String()) == ""
 }
 
+func newShareOutbound(
+	protocol, name string,
+	settings any,
+	stream *conf.StreamConfig,
+) (*conf.OutboundDetourConfig, error) {
+	settingsRaw, err := marshalRawObjectOmitNull(settings)
+	if err != nil {
+		return nil, err
+	}
+	outbound := &conf.OutboundDetourConfig{
+		Protocol:      protocol,
+		Settings:      &settingsRaw,
+		StreamSetting: stream,
+	}
+	setOutboundName(outbound, name)
+	return outbound, nil
+}
+
 // marshalRawObjectOmitNull marshals v to JSON and drops top-level null keys
 // from object payloads so Xray-core's non-omitempty legacy fields (such as
 // LegacyVnext / LegacyServers) do not emit explicit nulls that fail Build.

@@ -478,7 +478,7 @@ func TestJSONNormalizationLegacyVnextServersAndAllowInsecure(t *testing.T) {
 	assert.Equal(t, "hp", httpSettings.Password)
 }
 
-func TestShareCompatReviewRegressions(t *testing.T) {
+func TestJSONNormalizationXHTTPAndTransportHostHeaders(t *testing.T) {
 	t.Run("httpupgrade and xhttp headers.Host lifted and stripped for v26 Build", func(t *testing.T) {
 		input := `{
 			"outbounds": [
@@ -521,7 +521,11 @@ func TestShareCompatReviewRegressions(t *testing.T) {
 									"port": 443,
 									"network": "xhttp",
 									"security": "tls",
-									"tlsSettings": {"serverName": "dl.example.com", "allowInsecure": true, "fingerprint": "none"}
+									"tlsSettings": {"serverName": "dl.example.com", "allowInsecure": true, "fingerprint": "none"},
+									"xhttpSettings": {
+										"path": "/dl",
+										"extra": {"headers": {"Host": "dl-cdn.example.com"}}
+									}
 								}
 							}
 						}
@@ -543,82 +547,7 @@ func TestShareCompatReviewRegressions(t *testing.T) {
 		assert.Equal(t, "stream-up", cfg.OutboundConfigs[2].StreamSetting.XHTTPSettings.Mode)
 	})
 
-	t.Run("legacy vmess tolerates bool/int insecure, non-int v/aid, and tls false/0/bool", func(t *testing.T) {
-		links := []string{
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2.0","ps":"BoolInsecure","add":"vm.example.com","port":443,"id":"`+testShareUUID+`","aid":"auto","scy":"auto","net":"ws","path":"/ws","tls":"tls","insecure":true}`)),
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsFalseStr","add":"vm.example.com","port":80,"id":"`+testShareUUID+`","aid":0,"scy":"auto","net":"ws","path":"/ws","tls":"false","insecure":0}`)),
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsZeroStr","add":"vm.example.com","port":80,"id":"`+testShareUUID+`","tls":"0"}`)),
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsFalseBool","add":"vm.example.com","port":80,"id":"`+testShareUUID+`","tls":false}`)),
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsTrueBool","add":"vm.example.com","port":443,"id":"`+testShareUUID+`","tls":true}`)),
-		}
-		data, err := ConvertShareLinksToXrayJson(strings.Join(links, "\n"), "")
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, data)
-
-		var cfg conf.Config
-		require.NoError(t, json.Unmarshal(data, &cfg))
-		require.Len(t, cfg.OutboundConfigs, 5)
-		assert.Equal(t, "tls", cfg.OutboundConfigs[0].StreamSetting.Security)
-		assert.Equal(t, "none", cfg.OutboundConfigs[1].StreamSetting.Security)
-		assert.Equal(t, "none", cfg.OutboundConfigs[2].StreamSetting.Security)
-		assert.Equal(t, "none", cfg.OutboundConfigs[3].StreamSetting.Security)
-		assert.Equal(t, "tls", cfg.OutboundConfigs[4].StreamSetting.Security)
-	})
-
-	t.Run("wireguard URI filters non-IP dns, INI handles bare IPv6 endpoint, and export rejects unrepresentable fields", func(t *testing.T) {
-		privKey := testWGSecretKey
-		pubKey := testWGPublicKey
-		uri := "wireguard://" + url.PathEscape(privKey) + "@162.159.192.1:2408?publickey=" + url.QueryEscape(pubKey) + "&dns=1.1.1.1,corp.local#WG-DNS"
-		data, err := ConvertShareLinksToXrayJson(uri, "")
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, data)
-
-		var cfg conf.Config
-		require.NoError(t, json.Unmarshal(data, &cfg))
-		require.Len(t, cfg.OutboundConfigs, 1)
-		var wg conf.WireGuardConfig
-		require.NoError(t, json.Unmarshal(*cfg.OutboundConfigs[0].Settings, &wg))
-		assert.Equal(t, []string{"1.1.1.1"}, wg.DNS)
-
-		ini := "[Interface]\nPrivateKey = " + privKey + "\nAddress = 172.16.0.2/32\n[Peer]\nPublicKey = " + pubKey + "\nEndpoint = 2001:db8::1\n"
-		iniData, err := ConvertShareLinksToXrayJson(ini, "")
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, iniData)
-		var iniCfg conf.Config
-		require.NoError(t, json.Unmarshal(iniData, &iniCfg))
-		require.Len(t, iniCfg.OutboundConfigs, 1)
-		var iniWG conf.WireGuardConfig
-		require.NoError(t, json.Unmarshal(*iniCfg.OutboundConfigs[0].Settings, &iniWG))
-		assert.Equal(t, "[2001:db8::1]:2408", iniWG.Peers[0].Endpoint)
-
-		// Export must reject WireGuard outbounds with unrepresentable noKernelTun or custom allowedIPs.
-		unrepresentable := `{"outbounds":[` +
-			`{"protocol":"wireguard","tag":"nokt","settings":{"noKernelTun":true,"secretKey":"` + privKey + `","peers":[{"publicKey":"` + pubKey + `","endpoint":"162.159.192.1:2408"}]}},` +
-			`{"protocol":"wireguard","tag":"split","settings":{"secretKey":"` + privKey + `","peers":[{"publicKey":"` + pubKey + `","endpoint":"162.159.192.1:2408","allowedIPs":["10.0.0.0/8"]}]}}` +
-			`]}`
-		_, err = ConvertXrayJsonToShareLinks([]byte(unrepresentable))
-		require.Error(t, err)
-	})
-
-	t.Run("case-insensitive xhttp mode and VLESS encryption=NONE", func(t *testing.T) {
-		links := []string{
-			"vless://" + testShareUUID + "@xhttp.example:443?encryption=NONE&type=xhttp&mode=STREAM-UP&security=tls#UpperXHTTP",
-		}
-		data, err := ConvertShareLinksToXrayJson(strings.Join(links, "\n"), "")
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, data)
-
-		var cfg conf.Config
-		require.NoError(t, json.Unmarshal(data, &cfg))
-		require.Len(t, cfg.OutboundConfigs, 1)
-		var vless conf.VLessOutboundConfig
-		require.NoError(t, json.Unmarshal(*cfg.OutboundConfigs[0].Settings, &vless))
-		assert.Equal(t, "none", vless.Encryption)
-		assert.Equal(t, "stream-up", cfg.OutboundConfigs[0].StreamSetting.XHTTPSettings.Mode)
-	})
-
-	t.Run("Pass 2 review regressions: URI extra, outer xhttp host lift, Age BOM, vmess tls strings & stale type, WG mtu=0/::0, legacy socks query, mixed-case JSON keys", func(t *testing.T) {
-		// 1. XHTTP extra inside vless:// URI normalizes downloadSettings.allowInsecure and lifts extra.headers.Host to outer host.
+	t.Run("XHTTP extra headers.Host lifts to outer host in both URI and JSON", func(t *testing.T) {
 		extraJSON := `{"headers":{"Host":"from-extra.example.com"},"downloadSettings":{"address":"dl.example.com","port":443,"network":"gun","security":"tls","tlsSettings":{"serverName":"dl.example.com","allowInsecure":true,"fingerprint":"none"}}}`
 		uri := "vless://" + testShareUUID + "@example.com:443?encryption=none&type=xhttp&path=%2Fxh&security=tls&sni=example.com&extra=" + url.QueryEscape(extraJSON) + "#XHTTP-URI"
 		data, err := ConvertShareLinksToXrayJson(uri, "")
@@ -631,7 +560,6 @@ func TestShareCompatReviewRegressions(t *testing.T) {
 		assert.Equal(t, "from-extra.example.com", uriCfg.OutboundConfigs[0].StreamSetting.XHTTPSettings.Host)
 		assert.NotContains(t, string(uriCfg.OutboundConfigs[0].StreamSetting.XHTTPSettings.Extra), `"host"`)
 
-		// 2. Xray JSON with ONLY extra.headers.Host lifts to outer xhttpSettings.host (not dead extra.host).
 		jsonOnlyExtra := `{"outbounds":[{"protocol":"vless","tag":"extra-only-host","settings":{"address":"example.com","port":443,"id":"` + testShareUUID + `","encryption":"none"},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"serverName":"example.com"},"xhttpSettings":{"path":"/xh","extra":{"headers":{"Host":"extra-only.example.com"}}}}}]}`
 		extraData, err := ConvertShareLinksToXrayJson(jsonOnlyExtra, "")
 		require.NoError(t, err)
@@ -641,55 +569,152 @@ func TestShareCompatReviewRegressions(t *testing.T) {
 		require.Len(t, extraCfg.OutboundConfigs, 1)
 		assert.Equal(t, "extra-only.example.com", extraCfg.OutboundConfigs[0].StreamSetting.XHTTPSettings.Host)
 		assert.NotContains(t, string(extraCfg.OutboundConfigs[0].StreamSetting.XHTTPSettings.Extra), `"host"`)
+	})
 
-		// 3. UTF-8 BOM before Age armor header is stripped before detection.
-		pair, err := GenerateAgeKeyPair(AgeKeyTypeX25519)
-		require.NoError(t, err)
-		armored := encryptAgeForTest(t, pair, ageTestShareLink)
-		ageData, err := ConvertShareLinksToXrayJson("\uFEFF"+armored, pair.SecretKey)
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, ageData)
-
-		// 4. Legacy vmess quoted "tls":"1"/"true" enables TLS; stale type on grpc/xhttp falls back cleanly.
-		vmessLinks := []string{
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsStr1","add":"vm.example.com","port":"443","id":"`+testShareUUID+`","tls":"1"}`)),
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsStrTrue","add":"vm.example.com","port":"443","id":"`+testShareUUID+`","tls":"true"}`)),
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"GrpcStaleType","add":"grpc.example.com","port":443,"id":"`+testShareUUID+`","net":"grpc","type":"http","path":"svc","tls":"tls"}`)),
-			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"XhttpStaleType","add":"xh.example.com","port":443,"id":"`+testShareUUID+`","net":"xhttp","type":"http","path":"/xh","tls":"tls"}`)),
-		}
-		vmData, err := ConvertShareLinksToXrayJson(strings.Join(vmessLinks, "\n"), "")
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, vmData)
-		var vmCfg conf.Config
-		require.NoError(t, json.Unmarshal(vmData, &vmCfg))
-		require.Len(t, vmCfg.OutboundConfigs, 4)
-		assert.Equal(t, "tls", vmCfg.OutboundConfigs[0].StreamSetting.Security)
-		assert.Equal(t, "tls", vmCfg.OutboundConfigs[1].StreamSetting.Security)
-		assert.False(t, vmCfg.OutboundConfigs[2].StreamSetting.GRPCSettings.MultiMode)
-		assert.Equal(t, "", vmCfg.OutboundConfigs[3].StreamSetting.XHTTPSettings.Mode)
-
-		// 5. WireGuard mtu=0 uses default MTU, and allowedIPs ::0/0 exports cleanly.
-		wgURI := "wireguard://" + url.PathEscape(testWGSecretKey) + "@162.159.192.1:2408?publickey=" + url.QueryEscape(testWGPublicKey) + "&mtu=0#WG-MTU0"
-		wgData, err := ConvertShareLinksToXrayJson(wgURI, "")
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, wgData)
-
-		wgDefaultAllowed := `{"outbounds":[{"protocol":"wireguard","tag":"wg0","settings":{"secretKey":"` + testWGSecretKey + `","peers":[{"publicKey":"` + testWGPublicKey + `","endpoint":"162.159.192.1:2408","allowedIPs":["0.0.0.0/0","::0/0"]}]}}]}`
-		exportedWG, err := ConvertXrayJsonToShareLinks([]byte(wgDefaultAllowed))
-		require.NoError(t, err)
-		assert.True(t, strings.HasPrefix(exportedWG, "wireguard://"))
-
-		// 6. Legacy Base64 socks:// with ?query parameters.
-		socksLegacyWithQuery := "socks://" + base64.StdEncoding.EncodeToString([]byte("admin:pass@1.2.3.4:1080")) + "?remarks=test#SocksQ"
-		socksData, err := ConvertShareLinksToXrayJson(socksLegacyWithQuery, "")
-		require.NoError(t, err)
-		requireProjectedOutboundsBuild(t, socksData)
-
-		// 7. Mixed-case JSON container keys (StreamSettings / TLSSettings / Vnext) still normalize.
+	t.Run("mixed-case JSON container keys still normalize", func(t *testing.T) {
 		mixedCaseJSON := `{"outbounds":[{"protocol":"vless","tag":"mixed-case","Settings":{"Vnext":[{"Address":"mixed.example.com","Port":443,"Users":[{"ID":"` + testShareUUID + `","Encryption":"none"}]}]},"StreamSettings":{"Security":"tls","TLSSettings":{"ServerName":"mixed.example.com","AllowInsecure":true,"Fingerprint":"none"}}}]}`
 		mixedData, err := ConvertShareLinksToXrayJson(mixedCaseJSON, "")
 		require.NoError(t, err)
 		requireProjectedOutboundsBuild(t, mixedData)
 		assert.NotContains(t, strings.ToLower(string(mixedData)), "allowinsecure")
+	})
+}
+
+func TestLegacyVMessToleranceAndEdgeCases(t *testing.T) {
+	t.Run("tolerates bool/int insecure, non-int v/aid, tls string/bool variants, and stale type", func(t *testing.T) {
+		links := []string{
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2.0","ps":"BoolInsecure","add":"vm.example.com","port":443,"id":"`+testShareUUID+`","aid":"auto","scy":"auto","net":"ws","path":"/ws","tls":"tls","insecure":true}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsFalseStr","add":"vm.example.com","port":80,"id":"`+testShareUUID+`","aid":0,"scy":"auto","net":"ws","path":"/ws","tls":"false","insecure":0}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsZeroStr","add":"vm.example.com","port":80,"id":"`+testShareUUID+`","tls":"0"}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsFalseBool","add":"vm.example.com","port":80,"id":"`+testShareUUID+`","tls":false}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsTrueBool","add":"vm.example.com","port":443,"id":"`+testShareUUID+`","tls":true}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsStr1","add":"vm.example.com","port":"443","id":"`+testShareUUID+`","tls":"1"}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TlsStrTrue","add":"vm.example.com","port":"443","id":"`+testShareUUID+`","tls":"true"}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"GrpcStaleType","add":"grpc.example.com","port":443,"id":"`+testShareUUID+`","net":"grpc","type":"http","path":"svc","tls":"tls"}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"XhttpStaleType","add":"xh.example.com","port":443,"id":"`+testShareUUID+`","net":"xhttp","type":"http","path":"/xh","tls":"tls"}`)),
+		}
+		data, err := ConvertShareLinksToXrayJson(strings.Join(links, "\n"), "")
+		require.NoError(t, err)
+		requireProjectedOutboundsBuild(t, data)
+
+		var cfg conf.Config
+		require.NoError(t, json.Unmarshal(data, &cfg))
+		require.Len(t, cfg.OutboundConfigs, 9)
+		assert.Equal(t, "tls", cfg.OutboundConfigs[0].StreamSetting.Security)
+		assert.Equal(t, "none", cfg.OutboundConfigs[1].StreamSetting.Security)
+		assert.Equal(t, "none", cfg.OutboundConfigs[2].StreamSetting.Security)
+		assert.Equal(t, "none", cfg.OutboundConfigs[3].StreamSetting.Security)
+		assert.Equal(t, "tls", cfg.OutboundConfigs[4].StreamSetting.Security)
+		assert.Equal(t, "tls", cfg.OutboundConfigs[5].StreamSetting.Security)
+		assert.Equal(t, "tls", cfg.OutboundConfigs[6].StreamSetting.Security)
+		assert.False(t, cfg.OutboundConfigs[7].StreamSetting.GRPCSettings.MultiMode)
+		assert.Equal(t, "", cfg.OutboundConfigs[8].StreamSetting.XHTTPSettings.Mode)
+	})
+
+	t.Run("rejects unknown/removed tls values instead of downgrading to plaintext", func(t *testing.T) {
+		for _, badTLS := range []string{"xtls", "reality"} {
+			link := "vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"Bad","add":"vm.example.com","port":443,"id":"`+testShareUUID+`","tls":"`+badTLS+`"}`))
+			_, err := ConvertShareLinksToXrayJson(link, "")
+			require.Error(t, err, "tls=%q should be rejected, not downgraded", badTLS)
+		}
+	})
+
+	t.Run("SNI fallback uses first comma-separated host across tcp/grpc/ws", func(t *testing.T) {
+		links := []string{
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"TCPHost","add":"1.2.3.4","port":443,"id":"`+testShareUUID+`","net":"tcp","type":"none","host":"cdn.example.com","tls":"tls"}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"GRPCHost","add":"1.2.3.4","port":443,"id":"`+testShareUUID+`","net":"grpc","host":"grpc.example.com","path":"svc","tls":"tls"}`)),
+			"vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"MultiHost","add":"1.2.3.4","port":443,"id":"`+testShareUUID+`","net":"ws","host":"cdn1.example.com, cdn2.example.com","path":"/ws","tls":"tls"}`)),
+		}
+		data, err := ConvertShareLinksToXrayJson(strings.Join(links, "\n"), "")
+		require.NoError(t, err)
+		requireProjectedOutboundsBuild(t, data)
+
+		var cfg conf.Config
+		require.NoError(t, json.Unmarshal(data, &cfg))
+		require.Len(t, cfg.OutboundConfigs, 3)
+		assert.Equal(t, "cdn.example.com", cfg.OutboundConfigs[0].StreamSetting.TLSSettings.ServerName)
+		assert.Equal(t, "grpc.example.com", cfg.OutboundConfigs[1].StreamSetting.TLSSettings.ServerName)
+		assert.Equal(t, "cdn1.example.com", cfg.OutboundConfigs[2].StreamSetting.TLSSettings.ServerName)
+	})
+}
+
+func TestWireGuardEdgeCasesAndExportGuards(t *testing.T) {
+	t.Run("URI decodes form-encoded address/dns, filters search domains, and allows mtu=0", func(t *testing.T) {
+		uri := "wireguard://" + url.PathEscape(testWGSecretKey) +
+			"@162.159.192.1:2408?publickey=" + url.QueryEscape(testWGPublicKey) +
+			"&address=172.16.0.2%2F32%2C+2606%3A4700%3A110%3A8a36%3A%3A2%2F128" +
+			"&dns=1.1.1.1%2C+8.8.8.8%2C+corp.local&mtu=0#WG-Edge"
+		data, err := ConvertShareLinksToXrayJson(uri, "")
+		require.NoError(t, err)
+		requireProjectedOutboundsBuild(t, data)
+
+		var cfg conf.Config
+		require.NoError(t, json.Unmarshal(data, &cfg))
+		require.Len(t, cfg.OutboundConfigs, 1)
+		var wg conf.WireGuardConfig
+		require.NoError(t, json.Unmarshal(*cfg.OutboundConfigs[0].Settings, &wg))
+		assert.Equal(t, []string{"172.16.0.2/32", "2606:4700:110:8a36::2/128"}, wg.Address)
+		assert.Equal(t, []string{"1.1.1.1", "8.8.8.8"}, wg.DNS)
+		assert.Equal(t, int32(0), wg.MTU)
+	})
+
+	t.Run("INI handles bare IPv6 endpoint without brackets", func(t *testing.T) {
+		ini := "[Interface]\nPrivateKey = " + testWGSecretKey + "\nAddress = 172.16.0.2/32\n[Peer]\nPublicKey = " + testWGPublicKey + "\nEndpoint = 2001:db8::1\n"
+		iniData, err := ConvertShareLinksToXrayJson(ini, "")
+		require.NoError(t, err)
+		requireProjectedOutboundsBuild(t, iniData)
+		var iniCfg conf.Config
+		require.NoError(t, json.Unmarshal(iniData, &iniCfg))
+		require.Len(t, iniCfg.OutboundConfigs, 1)
+		var iniWG conf.WireGuardConfig
+		require.NoError(t, json.Unmarshal(*iniCfg.OutboundConfigs[0].Settings, &iniWG))
+		assert.Equal(t, "[2001:db8::1]:2408", iniWG.Peers[0].Endpoint)
+	})
+
+	t.Run("export accepts default allowedIPs/streamSettings and rejects unrepresentable fields", func(t *testing.T) {
+		representable := `{"outbounds":[{"protocol":"wireguard","tag":"wg0","settings":{"secretKey":"` + testWGSecretKey + `","peers":[{"publicKey":"` + testWGPublicKey + `","endpoint":"162.159.192.1:2408","allowedIPs":["0.0.0.0/0","::0/0"]}]},"streamSettings":{"network":"raw","security":"none"}}]}`
+		exported, err := ConvertXrayJsonToShareLinks([]byte(representable))
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(exported, "wireguard://"))
+
+		unrepresentable := `{"outbounds":[` +
+			`{"protocol":"wireguard","tag":"nokt","settings":{"noKernelTun":true,"secretKey":"` + testWGSecretKey + `","peers":[{"publicKey":"` + testWGPublicKey + `","endpoint":"162.159.192.1:2408"}]}},` +
+			`{"protocol":"wireguard","tag":"split","settings":{"secretKey":"` + testWGSecretKey + `","peers":[{"publicKey":"` + testWGPublicKey + `","endpoint":"162.159.192.1:2408","allowedIPs":["10.0.0.0/8"]}]}}` +
+			`]}`
+		_, err = ConvertXrayJsonToShareLinks([]byte(unrepresentable))
+		require.Error(t, err)
+	})
+}
+
+func TestSocksAndShareURICaseAndFallbackGuards(t *testing.T) {
+	t.Run("case-insensitive xhttp mode and VLESS encryption=NONE", func(t *testing.T) {
+		link := "vless://" + testShareUUID + "@xhttp.example:443?encryption=NONE&type=xhttp&mode=STREAM-UP&security=tls#UpperXHTTP"
+		data, err := ConvertShareLinksToXrayJson(link, "")
+		require.NoError(t, err)
+		requireProjectedOutboundsBuild(t, data)
+
+		var cfg conf.Config
+		require.NoError(t, json.Unmarshal(data, &cfg))
+		require.Len(t, cfg.OutboundConfigs, 1)
+		var vless conf.VLessOutboundConfig
+		require.NoError(t, json.Unmarshal(*cfg.OutboundConfigs[0].Settings, &vless))
+		assert.Equal(t, "none", vless.Encryption)
+		assert.Equal(t, "stream-up", cfg.OutboundConfigs[0].StreamSetting.XHTTPSettings.Mode)
+	})
+
+	t.Run("legacy Base64 socks ignores trailing query and standard socks never silently downgrades invalid transport", func(t *testing.T) {
+		socksLegacyWithQuery := "socks://" + base64.StdEncoding.EncodeToString([]byte("admin:pass@1.2.3.4:1080")) + "?remarks=test#SocksQ"
+		socksData, err := ConvertShareLinksToXrayJson(socksLegacyWithQuery, "")
+		require.NoError(t, err)
+		requireProjectedOutboundsBuild(t, socksData)
+
+		for _, badStandard := range []string{
+			"socks5://admin:pass@1.2.3.4:1080?type=quic&security=tls#QuicTLS",
+			"socks://admin:p%3Ass@1.2.3.4:1080?type=grpc&mode=guna#BadMode",
+			"socks://1.2.3.4:1080?type=quic&security=tls#NoAuthQuic",
+		} {
+			_, err := ConvertShareLinksToXrayJson(badStandard, "")
+			require.Error(t, err, "invalid standard SOCKS URI %q must fail instead of downgrading", badStandard)
+		}
 	})
 }

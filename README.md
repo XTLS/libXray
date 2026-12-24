@@ -490,8 +490,9 @@ where supported by the bundled Core:
 - TLS `ech`, `pcs`, `vcn` and REALITY `pbk`, `sid`, `pqv`, `spx` are preserved
   alongside `sni`, `fp` and TLS `alpn`. On standard VMessAEAD / VLESS URIs, an
   omitted `sni` uses the remote host, not the WebSocket HTTP host; on legacy
-  `vmess://Base64(JSON)` QR links, an omitted `sni` falls back to `host` for
-  `ws` / `httpupgrade` / `xhttp` before falling back to `add`.
+  `vmess://Base64(JSON)` QR links, an omitted `sni` falls back to the first
+  comma-separated `host` entry for `raw`/`tcp`, `ws`, `httpupgrade`, `xhttp`,
+  and `grpc` before falling back to `add`.
 - Native transport aliases retain their settings when exported. RAW/TCP links
   use `type=tcp`; query values use percent-encoded spaces.
 - gRPC supports `gun` and `multi`. The bundled Core does not support `guna`

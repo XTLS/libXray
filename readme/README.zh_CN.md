@@ -347,7 +347,8 @@ VMessAEAD / VLESS 的字段映射遵循
 - 保留 TLS 的 `ech`、`pcs`、`vcn`，REALITY 的 `pbk`、`sid`、`pqv`、`spx`，
   以及 `sni`、`fp` 和 TLS `alpn`。标准 VMessAEAD / VLESS URI 省略 `sni` 时
   使用远端主机，不使用 WebSocket 的 HTTP host；旧版 `vmess://Base64(JSON)` 链接
-  省略 `sni` 时，对于 `ws` / `httpupgrade` / `xhttp` 会先回退到 `host`，再回退到 `add`。
+  省略 `sni` 时，对于 `raw`/`tcp`、`ws`、`httpupgrade`、`xhttp`、`grpc` 会先回退到
+  `host` 中逗号分隔的首个主机名，再回退到 `add`。
 - 从原生配置导出时保留传输别名对应的配置。RAW/TCP 链接使用 `type=tcp`，
   查询参数中的空格使用百分号编码。
 - gRPC 支持 `gun` 和 `multi`。当前内置 Core 不支持 `guna` 模式以及

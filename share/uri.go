@@ -155,6 +155,23 @@ func parseUserPassUserInfo(user *url.Userinfo, req userInfoRequirement) (string,
 	return left, right, nil
 }
 
+// peelLegacyShareLink strips "scheme://", "#fragment", optional "?query",
+// surrounding whitespace, and trailing slashes from legacy Base64 share links
+// (such as legacy vmess://, ss://, and socks://).
+func peelLegacyShareLink(raw string) (encoded, rawQuery, fragment string, hasQuery, ok bool) {
+	_, rest, found := strings.Cut(raw, "://")
+	if !found {
+		return "", "", "", false, false
+	}
+	body, fragment := splitShareFragment(rest)
+	encodedPart, rawQuery, hasQuery := strings.Cut(body, "?")
+	encoded = strings.TrimRight(strings.TrimSpace(encodedPart), "/")
+	if encoded == "" {
+		return "", "", "", false, false
+	}
+	return encoded, rawQuery, fragment, hasQuery, true
+}
+
 // splitLegacyUserHostPort parses a decoded "left:right@host:port" payload,
 // splitting on the last '@' because passwords may contain '@'.
 func splitLegacyUserHostPort(decoded string, req userInfoRequirement) (left, right, host string, port uint16, err error) {
@@ -224,11 +241,11 @@ func (q shareQuery) Get(key string) string {
 	return lenientQueryUnescape(val)
 }
 
-// GetRawDecoded decodes the first value for key (case-insensitive) using
+// GetPercentDecoded decodes the first value for key (case-insensitive) using
 // RFC 3986 path-style percent-decoding: %XX sequences are decoded once, '+'
 // stays literal (essential for Base64 keys, ECH, obfs passwords, and SIP002
 // plugin arguments), and malformed '%' sequences stay literal.
-func (q shareQuery) GetRawDecoded(key string) string {
+func (q shareQuery) GetPercentDecoded(key string) string {
 	val, ok := q.raw[strings.ToLower(key)]
 	if !ok {
 		return ""

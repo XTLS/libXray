@@ -91,7 +91,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 	// Retain rejection of pinSHA256 because Hysteria leaf pinning is not
 	// equivalent to Xray's pcs chain hash.
 	security := strings.ToLower(strings.TrimSpace(query.Get("security")))
-	if query.GetRawDecoded("pinSHA256") != "" || (security != "" && security != "tls") {
+	if query.GetPercentDecoded("pinSHA256") != "" || (security != "" && security != "tls") {
 		return nil, errHysteria2Link
 	}
 	// Preserve old port-query links, while exporting standard multi-port authorities.
@@ -100,7 +100,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 			if len(ports.Range) != 1 || ports.Range[0].From != ports.Range[0].To || (key == "mport" && query.Has("ports")) {
 				return nil, errHysteria2Link
 			}
-			portSpec := strings.ReplaceAll(strings.TrimSpace(query.GetRawDecoded(key)), ":", "-")
+			portSpec := strings.ReplaceAll(strings.TrimSpace(query.GetPercentDecoded(key)), ":", "-")
 			ports, err = hysteria2Ports(portSpec)
 			if err != nil {
 				return nil, err
@@ -123,7 +123,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 	}
 	mask := &conf.FinalMask{}
 	if obfs := strings.ToLower(strings.TrimSpace(query.Get("obfs"))); obfs != "" && obfs != "none" {
-		password := query.GetRawDecoded("obfs-password")
+		password := query.GetPercentDecoded("obfs-password")
 		if obfs != "salamander" || len(password) < 4 {
 			return nil, errHysteria2Link
 		}
@@ -132,7 +132,7 @@ func parseHysteria2Link(text string) (*conf.OutboundDetourConfig, error) {
 			return nil, err
 		}
 		mask.Udp = append(mask.Udp, conf.Mask{Type: "salamander", Settings: &raw})
-	} else if query.GetRawDecoded("obfs-password") != "" {
+	} else if query.GetPercentDecoded("obfs-password") != "" {
 		return nil, errHysteria2Link
 	}
 	if len(ports.Range) > 1 || ports.Range[0].From != ports.Range[0].To {

@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+const maxJSONNormalizeDepth = 4
+
 // normalizeJSONOutbound normalizes legacy Xray outbound JSON fields before
 // conf.OutboundDetourConfig unmarshaling and Build() validation:
 //   - flattens single-element settings.vnext[0] (vless, vmess) and
@@ -117,10 +119,18 @@ func deleteKeysFold(object map[string]any, target string) bool {
 
 func normalizeLegacyOutboundSettings(protocol string, settings map[string]any) {
 	switch protocol {
-	case "vless", "vmess":
-		normalizeLegacyVnext(protocol, settings)
-	case "trojan", "shadowsocks":
-		normalizeLegacyFlatServers(protocol, settings)
+	case "vless":
+		normalizeLegacyVnext(settings,
+			"id", "flow", "seed", "encryption", "level", "email", "reverse", "testpre", "testseed",
+		)
+	case "vmess":
+		normalizeLegacyVnext(settings,
+			"id", "security", "level", "email", "experiments",
+		)
+	case "trojan":
+		normalizeLegacyFlatServers(settings, "password", "email", "level")
+	case "shadowsocks":
+		normalizeLegacyFlatServers(settings, "method", "password", "email", "level")
 	case "socks", "http":
 		normalizeLegacyUserServers(settings)
 	}
@@ -146,7 +156,7 @@ func extractSingleLegacyEntry(settings map[string]any, key string) (string, map[
 	return actualKey, entry, true
 }
 
-func normalizeLegacyVnext(protocol string, settings map[string]any) {
+func normalizeLegacyVnext(settings map[string]any, userFields ...string) {
 	actualKey, entry, ok := extractSingleLegacyEntry(settings, "vnext")
 	if !ok {
 		return
@@ -166,19 +176,11 @@ func normalizeLegacyVnext(protocol string, settings map[string]any) {
 	}
 
 	copyNormalizedHostPort(settings, entry)
-	if protocol == "vless" {
-		copyNormalizedFieldsFold(settings, user,
-			"id", "flow", "seed", "encryption", "level", "email", "reverse", "testpre", "testseed",
-		)
-	} else {
-		copyNormalizedFieldsFold(settings, user,
-			"id", "security", "level", "email", "experiments",
-		)
-	}
+	copyNormalizedFieldsFold(settings, user, userFields...)
 	delete(settings, actualKey)
 }
 
-func normalizeLegacyFlatServers(protocol string, settings map[string]any) {
+func normalizeLegacyFlatServers(settings map[string]any, serverFields ...string) {
 	actualKey, server, ok := extractSingleLegacyEntry(settings, "servers")
 	if !ok {
 		return
@@ -188,11 +190,7 @@ func normalizeLegacyFlatServers(protocol string, settings map[string]any) {
 	}
 
 	copyNormalizedHostPort(settings, server)
-	if protocol == "shadowsocks" {
-		copyNormalizedFieldsFold(settings, server, "method", "password", "email", "level")
-	} else {
-		copyNormalizedFieldsFold(settings, server, "password", "email", "level")
-	}
+	copyNormalizedFieldsFold(settings, server, serverFields...)
 	delete(settings, actualKey)
 }
 
@@ -275,7 +273,7 @@ func hasNonEmptyFieldFold(object map[string]any, fields ...string) bool {
 }
 
 func normalizeJSONStreamSettings(stream map[string]any, depth int) bool {
-	if depth > 2 {
+	if depth > maxJSONNormalizeDepth {
 		return false
 	}
 	changed := false
@@ -338,7 +336,7 @@ func normalizeJSONStreamSettings(stream map[string]any, depth int) bool {
 }
 
 func normalizeJSONXHTTPSettings(xhttp map[string]any, depth int) bool {
-	if depth > 2 {
+	if depth > maxJSONNormalizeDepth {
 		return false
 	}
 	changed := false
@@ -360,7 +358,9 @@ func normalizeJSONXHTTPSettings(xhttp map[string]any, depth int) bool {
 		}
 	}
 	if _, extra, ok := lookupObjectFold(xhttp, "extra"); ok {
-		liftedHost, extraChanged := normalizeJSONXHTTPExtraObject(extra, depth+1)
+		// extra belongs to the same stream hop; only downloadSettings or nested
+		// extra hops increment depth.
+		liftedHost, extraChanged := normalizeJSONXHTTPExtraObject(extra, depth)
 		if extraChanged {
 			changed = true
 		}
@@ -378,7 +378,7 @@ func normalizeJSONXHTTPSettings(xhttp map[string]any, depth int) bool {
 // for the outer xhttpSettings.host without inserting a dead extra.host key) and
 // normalizes nested downloadSettings.
 func normalizeJSONXHTTPExtraObject(extra map[string]any, depth int) (string, bool) {
-	if depth > 2 {
+	if depth > maxJSONNormalizeDepth {
 		return "", false
 	}
 	changed := false
@@ -417,14 +417,6 @@ func normalizeFingerprintField(target map[string]any) bool {
 		return true
 	}
 	return false
-}
-
-func extractHeaderHost(transport map[string]any) string {
-	_, headers, ok := lookupObjectFold(transport, "headers")
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(lookupStringFold(headers, "host"))
 }
 
 // stripTransportHeaderHost removes case-insensitive "host" keys from

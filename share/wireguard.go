@@ -16,6 +16,8 @@ import (
 
 var errWireGuardLink = errors.New("unsupported or invalid WireGuard share link")
 
+const defaultWireGuardPort uint16 = 2408
+
 type wireGuardSettingsJSON struct {
 	SecretKey string              `json:"secretKey"`
 	Address   []string            `json:"address,omitempty"`
@@ -44,23 +46,23 @@ func parseWireGuardShareLink(text string) (*conf.OutboundDetourConfig, error) {
 	if secretKey == "" {
 		return nil, errWireGuardLink
 	}
-	publicKey := strings.TrimSpace(parsed.Query.GetRawDecoded("publickey"))
+	publicKey := strings.TrimSpace(parsed.Query.GetPercentDecoded("publickey"))
 	if publicKey == "" {
 		return nil, errWireGuardLink
 	}
-	presharedKey := strings.TrimSpace(parsed.Query.GetRawDecoded("presharedkey"))
+	presharedKey := strings.TrimSpace(parsed.Query.GetPercentDecoded("presharedkey"))
 	if presharedKey == "" {
-		presharedKey = strings.TrimSpace(parsed.Query.GetRawDecoded("psk"))
+		presharedKey = strings.TrimSpace(parsed.Query.GetPercentDecoded("psk"))
 	}
 
-	addressRaw := parsed.Query.GetRawDecoded("address")
+	addressRaw := parsed.Query.Get("address")
 	if addressRaw == "" {
-		addressRaw = parsed.Query.GetRawDecoded("ip")
+		addressRaw = parsed.Query.Get("ip")
 	}
 	addresses := splitTrimmedCSV(addressRaw)
 
 	var reserved []int
-	if rawReserved := strings.TrimSpace(parsed.Query.GetRawDecoded("reserved")); rawReserved != "" {
+	if rawReserved := strings.TrimSpace(parsed.Query.GetPercentDecoded("reserved")); rawReserved != "" {
 		reserved, err = parseWireGuardReserved(rawReserved)
 		if err != nil {
 			return nil, err
@@ -87,7 +89,7 @@ func parseWireGuardShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		keepAlive = uint32(val)
 	}
 
-	dns := filterValidIPs(splitTrimmedCSV(parsed.Query.GetRawDecoded("dns")))
+	dns := filterValidIPs(splitTrimmedCSV(parsed.Query.Get("dns")))
 
 	var stream *conf.StreamConfig
 	if fmJSON := strings.TrimSpace(parsed.Query.Get("fm")); fmJSON != "" {
@@ -119,18 +121,7 @@ func buildWireGuardOutbound(
 	settings wireGuardSettingsJSON,
 	stream *conf.StreamConfig,
 ) (*conf.OutboundDetourConfig, error) {
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		return nil, err
-	}
-	rawMsg := json.RawMessage(raw)
-	outbound := &conf.OutboundDetourConfig{
-		Protocol:      "wireguard",
-		Settings:      &rawMsg,
-		StreamSetting: stream,
-	}
-	setOutboundName(outbound, name)
-	return outbound, nil
+	return newShareOutbound("wireguard", name, settings, stream)
 }
 
 func looksLikeWireGuardConfig(text string) bool {
@@ -289,7 +280,7 @@ func parseWireGuardEndpoint(endpoint string) (string, uint16, error) {
 		}
 		tail := strings.TrimSpace(endpoint[closeIdx+1:])
 		if tail == "" {
-			return host, 2408, nil
+			return host, defaultWireGuardPort, nil
 		}
 		if !strings.HasPrefix(tail, ":") {
 			return "", 0, errWireGuardLink
@@ -301,11 +292,11 @@ func parseWireGuardEndpoint(endpoint string) (string, uint16, error) {
 		return host, port, nil
 	}
 	if _, err := netip.ParseAddr(endpoint); err == nil {
-		return endpoint, 2408, nil
+		return endpoint, defaultWireGuardPort, nil
 	}
 	lastColon := strings.LastIndexByte(endpoint, ':')
 	if lastColon <= 0 {
-		return endpoint, 2408, nil
+		return endpoint, defaultWireGuardPort, nil
 	}
 	host := strings.TrimSpace(endpoint[:lastColon])
 	portText := strings.TrimSpace(endpoint[lastColon+1:])
@@ -390,6 +381,15 @@ func wireguardShareLink(proxy conf.OutboundDetourConfig) (*url.URL, error) {
 	if proxy.StreamSetting != nil {
 		remaining := *proxy.StreamSetting
 		remaining.FinalMask = nil
+		if remaining.Network != nil && resolveShareNetwork(string(*remaining.Network)) == "raw" {
+			remaining.Network = nil
+		}
+		if remaining.Method != nil && resolveShareNetwork(string(*remaining.Method)) == "raw" {
+			remaining.Method = nil
+		}
+		if sec := strings.ToLower(strings.TrimSpace(remaining.Security)); sec == "" || sec == "none" {
+			remaining.Security = ""
+		}
 		if !reflect.DeepEqual(remaining, conf.StreamConfig{}) {
 			return nil, errWireGuardLink
 		}

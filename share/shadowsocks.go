@@ -27,14 +27,8 @@ func parseShadowsocksShareLink(text string) (*conf.OutboundDetourConfig, error) 
 }
 
 func parseShadowsocksLegacyLink(text string) (*conf.OutboundDetourConfig, error) {
-	_, rest, found := strings.Cut(text, "://")
-	if !found {
-		return nil, errInvalidShareURI
-	}
-	body, fragment := splitShareFragment(rest)
-	encodedPart, rawQuery, hasQuery := strings.Cut(body, "?")
-	encodedPart = strings.TrimRight(strings.TrimSpace(encodedPart), "/")
-	if encodedPart == "" {
+	encodedPart, rawQuery, fragment, hasQuery, ok := peelLegacyShareLink(text)
+	if !ok {
 		return nil, errInvalidShareURI
 	}
 	decoded, err := decodeBase64Text(encodedPart)
@@ -50,7 +44,7 @@ func parseShadowsocksLegacyLink(text string) (*conf.OutboundDetourConfig, error)
 	if hasQuery && rawQuery != "" {
 		q := parseShareQuery(rawQuery)
 		if q.Has("plugin") {
-			stream, err = parseShadowsocksPlugin(q.GetRawDecoded("plugin"), host)
+			stream, err = parseShadowsocksPlugin(q.GetPercentDecoded("plugin"), host)
 			if err != nil {
 				return nil, err
 			}
@@ -71,7 +65,7 @@ func parseShadowsocksSIP002Link(text string) (*conf.OutboundDetourConfig, error)
 
 	var stream *conf.StreamConfig
 	if parsed.Query.Has("plugin") {
-		stream, err = parseShadowsocksPlugin(parsed.Query.GetRawDecoded("plugin"), host)
+		stream, err = parseShadowsocksPlugin(parsed.Query.GetPercentDecoded("plugin"), host)
 		if err != nil {
 			return nil, err
 		}
@@ -93,22 +87,12 @@ func buildShadowsocksOutbound(
 	if host == "" || port == 0 || cipher == "" || password == "" {
 		return nil, fmt.Errorf("incomplete shadowsocks outbound")
 	}
-	outbound := &conf.OutboundDetourConfig{Protocol: "shadowsocks"}
-	setOutboundName(outbound, name)
-
-	settings := &conf.ShadowsocksClientConfig{
+	return newShareOutbound("shadowsocks", name, &conf.ShadowsocksClientConfig{
 		Address:  parseAddress(host),
 		Port:     port,
 		Cipher:   cipher,
 		Password: password,
-	}
-	settingsRaw, err := marshalRawObjectOmitNull(settings)
-	if err != nil {
-		return nil, err
-	}
-	outbound.Settings = &settingsRaw
-	outbound.StreamSetting = stream
-	return outbound, nil
+	}, stream)
 }
 
 // parseShadowsocksPlugin translates v2rayN-supported SIP002/SIP003 plugins
