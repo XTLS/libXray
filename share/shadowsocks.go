@@ -41,7 +41,7 @@ func parseShadowsocksLegacyLink(text string) (*conf.OutboundDetourConfig, error)
 	if err != nil {
 		return nil, err
 	}
-	cipher, password, host, port, err := splitLegacyUserHostPort(decoded, true)
+	cipher, password, host, port, err := splitLegacyUserHostPort(decoded, userInfoRequireBoth)
 	if err != nil {
 		return nil, err
 	}
@@ -60,19 +60,11 @@ func parseShadowsocksLegacyLink(text string) (*conf.OutboundDetourConfig, error)
 }
 
 func parseShadowsocksSIP002Link(text string) (*conf.OutboundDetourConfig, error) {
-	parsed, err := parseShareURI(text)
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
 	}
-	host := parsed.URL.Hostname()
-	if host == "" {
-		return nil, fmt.Errorf("missing shadowsocks host")
-	}
-	port, err := parseSharePort(parsed.URL.Port())
-	if err != nil {
-		return nil, err
-	}
-	cipher, password, err := parseUserPassUserInfo(parsed.URL.User, true)
+	cipher, password, err := parseUserPassUserInfo(parsed.URL.User, userInfoRequireBoth)
 	if err != nil {
 		return nil, err
 	}

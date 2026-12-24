@@ -52,16 +52,9 @@ func transportFieldsFromShareQuery(q shareQuery) shareTransportFields {
 // buildStreamFromTransportFields builds StreamConfig from normalized share fields (no TLS).
 func buildStreamFromTransportFields(t shareTransportFields) (*conf.StreamConfig, error) {
 	streamSettings := &conf.StreamConfig{}
-	rawNetwork := strings.ToLower(strings.TrimSpace(t.Network))
-	if rawNetwork == "" {
-		rawNetwork = "raw"
-	}
-	network := rawNetwork
-	if canonical, ok := canonicalShareNetwork(rawNetwork); ok {
-		network = canonical
-	}
 	// Preserve unknown network names so Xray-core's TransportProtocol.Build()
 	// rejects unsupported transports (such as removed h2/quic).
+	network := resolveShareNetwork(t.Network)
 	streamSettings.Network = new(conf.TransportProtocol(network))
 
 	switch network {
@@ -116,9 +109,15 @@ func buildStreamFromTransportFields(t shareTransportFields) (*conf.StreamConfig,
 			Mode: strings.ToLower(strings.TrimSpace(t.XHTTPMode)),
 		}
 		if t.ExtraJSON != "" {
-			if err := json.Unmarshal([]byte(t.ExtraJSON), &xhttpSettings.Extra); err != nil {
+			var extra json.RawMessage
+			if err := json.Unmarshal([]byte(t.ExtraJSON), &extra); err != nil {
 				return nil, err
 			}
+			normalizedExtra, liftedHost := normalizeJSONXHTTPExtra(extra)
+			if xhttpSettings.Host == "" && liftedHost != "" {
+				xhttpSettings.Host = liftedHost
+			}
+			xhttpSettings.Extra = normalizedExtra
 		}
 		streamSettings.XHTTPSettings = xhttpSettings
 	}

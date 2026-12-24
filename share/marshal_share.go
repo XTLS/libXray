@@ -176,6 +176,11 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 		if settings, ok := firstShareObject(source, "xhttpSettings", "splithttpSettings"); ok {
 			value := map[string]any{}
 			copyShareFields(value, settings, "host", "path", "mode", "extra")
+			if shareString(value["host"]) == "" {
+				if host := extractHeaderHost(settings); host != "" {
+					value["host"] = host
+				}
+			}
 			if len(value) > 0 {
 				projected["xhttpSettings"] = value
 			}
@@ -238,6 +243,13 @@ func projectShareHostPathTransport(projected, source map[string]any, field strin
 	if len(value) > 0 {
 		projected[field] = value
 	}
+}
+
+func resolveShareNetwork(network string) string {
+	if canonical, ok := canonicalShareNetwork(network); ok {
+		return canonical
+	}
+	return strings.ToLower(strings.TrimSpace(network))
 }
 
 func canonicalShareNetwork(network string) (string, bool) {

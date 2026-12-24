@@ -3,11 +3,41 @@ package share
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/infra/conf"
 )
+
+// flexInt accepts JSON numbers or quoted numeric strings (and empty string as
+// 0), matching v2rayN's JsonNumberHandling.AllowReadingFromString.
+type flexInt int
+
+func (v *flexInt) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" || trimmed == `""` {
+		*v = 0
+		return nil
+	}
+	if strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+		unquoted, err := strconv.Unquote(trimmed)
+		if err != nil {
+			return err
+		}
+		trimmed = strings.TrimSpace(unquoted)
+		if trimmed == "" {
+			*v = 0
+			return nil
+		}
+	}
+	parsed, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return err
+	}
+	*v = flexInt(parsed)
+	return nil
+}
 
 type XrayRawSettingsHeader struct {
 	Type    string                        `json:"type,omitempty"`

@@ -182,7 +182,7 @@ void CGoFree(char* value);
 3. `SetTunFd` 已删除。如果 fd 只能在运行时获得，请在调用 `runXray` 前把 `xray.tun.fd` 写入 Xray 配置根 `env` 对象。
 4. `countGeoData` 不依赖 Xray 配置，因此通过 method payload 的 `datDir` 传入数据目录。
 5. 完整的 UTF-8 编码 Invoke 请求和响应 JSON 包体限制为 16 MiB。任一方向超过限制时，Invoke 将返回 `success: false`、`data: null` 和对应的大小限制错误。
-6. `convertShareLinksToXrayJson` 支持分享链接（`vless://`、标准及传统 Base64 JSON `vmess://`、`trojan://`、SIP002/传统全量 Base64/插件 `ss://`、`socks://`/`socks5://`、`hysteria2://`/`hy2://`、`wireguard://`/`wg://`）、SIP008 JSON、`wg-quick` INI 配置以及 Xray JSON `outbounds`（包含 `http` 出站，自动将单元素旧版 `vnext[0]`/`servers[0]` 规范化为 v26 扁平 `settings`、提升并移除 `headers.Host`，且在 Hysteria2 及 XHTTP `downloadSettings` 等所有位置忽略 `allowInsecure`/`insecure`），并使用当前 Xray-core 配置构建器校验每个已解析的 outbound。无效 outbound 会被忽略；如果没有剩余的有效 outbound，该方法返回失败。校验不会创建或启动 Xray instance。Xray JSON 输入仅作为节点来源，只保留根级 `outbounds`，忽略其他根字段。响应仅包含 libXray 分享出站支持的字段，不支持的字段和生成的空字段会被省略；XHTTP `extra` 与 FinalMask mask `settings` 中的原始 JSON 保持不变。每次成功响应仅包含投影后的 `outbounds` 列表。可选的 `age.secretKey` 会在现有解析流程前于内存中解密官方 age ASCII armor；明文输入保持原有行为。
+6. `convertShareLinksToXrayJson` 支持分享链接（`vless://`、标准及传统 Base64 JSON `vmess://`、`trojan://`、SIP002/传统全量 Base64/插件 `ss://`、`socks://`/`socks5://`、`hysteria2://`/`hy2://`、`wireguard://`/`wg://`）、SIP008 JSON、`wg-quick` INI 配置以及 Xray JSON `outbounds`（包含 `http` 出站，自动将单元素旧版 `vnext[0]`/`servers[0]` 规范化为 v26 扁平 `settings`、提升并移除 `headers.Host`，且在 Hysteria2 及 XHTTP `downloadSettings` 等所有位置忽略 `allowInsecure`/`insecure`），并使用当前 Xray-core 配置构建器校验每个已解析的 outbound。无效 outbound 会被忽略；如果没有剩余的有效 outbound，该方法返回失败。校验不会创建或启动 Xray instance。Xray JSON 输入仅作为节点来源，只保留根级 `outbounds`，忽略其他根字段。响应仅包含 libXray 分享出站支持的字段，不支持的字段和生成的空字段会被省略；FinalMask mask `settings` 保持原始 JSON 不变，XHTTP `extra` 除规整其中的旧版不兼容字段（如将 `headers.Host` 提升到外层 `host`，以及清理嵌套 `downloadSettings` 中的 `allowInsecure`、`fp=none`、`gun`）外保持原有 JSON 内容不变。每次成功响应仅包含投影后的 `outbounds` 列表。可选的 `age.secretKey` 会在现有解析流程前于内存中解密官方 age ASCII armor；明文输入保持原有行为。
 7. Xray-core 的系统拨号 DNS client 和 outbound manager 属于进程级状态。`pingBatch`、`testXray` 及对应导出的 Go 入口均取得受管理生命周期锁，在加载/构建配置前拒绝同进程已运行的 `runXray` instance。批量测速在全部 worker 和临时核心关闭后才释放锁，这些操作也彼此串行。由管理 API 之外创建的 instance 不在检测或恢复范围内；可能与它们重叠的调用仍须使用独立进程。
 8. `decodeSubscriptionText` 在可选的 Age 解密后返回完整明文，不解析订阅格式、不投影 outbound、不构造 Xray instance；分类和配置校验由调用方负责。
 
@@ -340,8 +340,10 @@ VMessAEAD / VLESS 的字段映射遵循
 
 - 双向保留 mKCP 的 `mtu` 和 `tti`。省略时使用 Core 默认值，数值范围由
   Core 校验。不导入或导出旧版 KCP 的 `seed` 和 `headerType`。
-- XHTTP `extra` 保留完整 JSON 内容，包括嵌套配置。`fm` 保留 FinalMask
-  掩饰配置和全部 Core 支持的 `quicParams` 字段。
+- XHTTP `extra` 保留其 JSON 内容与嵌套配置，并同步规整其中的旧版不兼容字段（将
+  `headers.Host` 提升至外层 `host`，并清理嵌套 `downloadSettings` 中的
+  `allowInsecure`、`fp=none`、`gun`）。`fm` 保留 FinalMask 掩饰配置和全部 Core
+  支持的 `quicParams` 字段。
 - 保留 TLS 的 `ech`、`pcs`、`vcn`，REALITY 的 `pbk`、`sid`、`pqv`、`spx`，
   以及 `sni`、`fp` 和 TLS `alpn`。标准 VMessAEAD / VLESS URI 省略 `sni` 时
   使用远端主机，不使用 WebSocket 的 HTTP host；旧版 `vmess://Base64(JSON)` 链接

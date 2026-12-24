@@ -1,7 +1,6 @@
 package share
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/xtls/xray-core/infra/conf"
@@ -21,24 +20,11 @@ func parseSocksShareLink(text string) (*conf.OutboundDetourConfig, error) {
 }
 
 func parseSocksStandardLink(text string) (*conf.OutboundDetourConfig, error) {
-	parsed, err := parseShareURI(text)
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
 	}
-	// Legacy socks://base64(user:pass@host:port) has no port in the outer URI;
-	// let parseSocksLegacyLink handle it.
-	if parsed.URL.Port() == "" {
-		return nil, errInvalidShareURI
-	}
-	host := parsed.URL.Hostname()
-	if host == "" {
-		return nil, fmt.Errorf("missing socks host")
-	}
-	port, err := parseSharePort(parsed.URL.Port())
-	if err != nil {
-		return nil, err
-	}
-	username, password, err := parseUserPassUserInfo(parsed.URL.User, false)
+	username, password, err := parseUserPassUserInfo(parsed.URL.User, userInfoOptional)
 	if err != nil {
 		return nil, err
 	}
@@ -55,19 +41,20 @@ func parseSocksLegacyLink(text string) (*conf.OutboundDetourConfig, error) {
 		return nil, errInvalidShareURI
 	}
 	body, fragment := splitShareFragment(rest)
-	body = strings.TrimRight(strings.TrimSpace(body), "/")
-	if body == "" {
+	encodedPart, _, _ := strings.Cut(body, "?")
+	encodedPart = strings.TrimRight(strings.TrimSpace(encodedPart), "/")
+	if encodedPart == "" {
 		return nil, errInvalidShareURI
 	}
-	if !strings.ContainsRune(body, '@') {
-		decoded, err := decodeBase64Text(body)
+	if !strings.ContainsRune(encodedPart, '@') {
+		decoded, err := decodeBase64Text(encodedPart)
 		if err != nil {
 			return nil, err
 		}
-		body = decoded
+		encodedPart = decoded
 	}
 
-	username, password, host, port, err := splitLegacyUserHostPort(body, false)
+	username, password, host, port, err := splitLegacyUserHostPort(encodedPart, userInfoOptional)
 	if err != nil {
 		return nil, err
 	}

@@ -9,11 +9,33 @@ import (
 
 var errInvalidShareURI = errors.New("invalid share URI")
 
+type userInfoRequirement uint8
+
+const (
+	userInfoOptional userInfoRequirement = iota
+	userInfoRequireBoth
+)
+
 type parsedShareURI struct {
 	Scheme   string
 	URL      *url.URL
 	Query    shareQuery
 	Fragment string
+}
+
+// splitShareURIParts performs pre-parse splitting and userinfo sanitization:
+// splits #fragment, validates scheme://, splits ?query, and escapes bare '/'
+// inside userinfo before '@' so url.Parse never misinterprets Base64 keys.
+func splitShareURIParts(raw string) (lowerScheme, authorityAndPath, rawQuery, fragment string, ok bool) {
+	mainPart, fragment := splitShareFragment(raw)
+	scheme, rest, found := strings.Cut(mainPart, "://")
+	if !found || scheme == "" {
+		return "", "", "", "", false
+	}
+	lowerScheme = strings.ToLower(scheme)
+	authorityAndPath, rawQuery, _ = strings.Cut(rest, "?")
+	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
+	return lowerScheme, authorityAndPath, rawQuery, fragment, true
 }
 
 // parseShareURI parses a share-link URI with tolerant handling for real-world
@@ -25,20 +47,33 @@ type parsedShareURI struct {
 //   - normalizes the scheme to lowercase;
 //   - preserves '+' in userinfo and tolerates unescaped '%' in authority.
 func parseShareURI(raw string) (*parsedShareURI, error) {
-	mainPart, fragment := splitShareFragment(raw)
-	scheme, rest, found := strings.Cut(mainPart, "://")
-	if !found || scheme == "" {
+	lowerScheme, authorityAndPath, rawQuery, fragment, ok := splitShareURIParts(raw)
+	if !ok {
 		return nil, &url.Error{Op: "parse", URL: raw, Err: errInvalidShareURI}
 	}
-	lowerScheme := strings.ToLower(scheme)
-
-	authorityAndPath, rawQuery, _ := strings.Cut(rest, "?")
-	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
 	parsed, err := parseBaseURLWithRetry(lowerScheme + "://" + authorityAndPath)
 	if err != nil {
 		return nil, err
 	}
 	return newParsedShareURI(lowerScheme, parsed, rawQuery, fragment), nil
+}
+
+// parseShareURIHostPort parses raw with parseShareURI and validates a non-empty
+// host and 1..65535 port.
+func parseShareURIHostPort(raw string) (*parsedShareURI, string, uint16, error) {
+	parsed, err := parseShareURI(raw)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	host := parsed.URL.Hostname()
+	if host == "" {
+		return nil, "", 0, fmt.Errorf("missing %s host", parsed.Scheme)
+	}
+	port, err := parseSharePort(parsed.URL.Port())
+	if err != nil {
+		return nil, "", 0, err
+	}
+	return parsed, host, port, nil
 }
 
 func parseBaseURLWithRetry(baseURI string) (*url.URL, error) {
@@ -80,9 +115,9 @@ func decodedUserInfo(u *url.URL) string {
 }
 
 // parseUserPassUserInfo decodes plain user:pass, percent-encoded user%3Apass,
-// or Base64(user:pass) credentials from url.Userinfo. When requireBoth is true,
-// both parts must be non-empty (e.g., Shadowsocks method:password).
-func parseUserPassUserInfo(user *url.Userinfo, requireBoth bool) (string, string, error) {
+// or Base64(user:pass) credentials from url.Userinfo.
+func parseUserPassUserInfo(user *url.Userinfo, req userInfoRequirement) (string, string, error) {
+	requireBoth := req == userInfoRequireBoth
 	if user == nil {
 		if requireBoth {
 			return "", "", fmt.Errorf("missing user info")
@@ -122,7 +157,8 @@ func parseUserPassUserInfo(user *url.Userinfo, requireBoth bool) (string, string
 
 // splitLegacyUserHostPort parses a decoded "left:right@host:port" payload,
 // splitting on the last '@' because passwords may contain '@'.
-func splitLegacyUserHostPort(decoded string, requireBoth bool) (left, right, host string, port uint16, err error) {
+func splitLegacyUserHostPort(decoded string, req userInfoRequirement) (left, right, host string, port uint16, err error) {
+	requireBoth := req == userInfoRequireBoth
 	at := strings.LastIndexByte(decoded, '@')
 	if at <= 0 || at == len(decoded)-1 {
 		return "", "", "", 0, errInvalidShareURI

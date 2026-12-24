@@ -251,7 +251,10 @@ Design notes:
    retained, and all other root fields are ignored. The response contains only
    fields supported by libXray share outbounds; unsupported and generated empty
    fields are omitted. Opaque XHTTP `extra` and FinalMask mask `settings` JSON
-   remain unchanged.
+   remain unchanged, except that legacy fields inside XHTTP `extra`
+   (`headers.Host` and nested `downloadSettings` compatibility fields such as
+   `allowInsecure`, `fp=none`, and `gun`) are normalized so Xray-core v26
+   validation succeeds with strict TLS verification.
    Every successful response contains only the projected `outbounds` list.
    Its optional `age.secretKey` decrypts official age ASCII armor in memory
    before the existing parser runs. Plaintext input remains unchanged.
@@ -479,8 +482,11 @@ where supported by the bundled Core:
 - mKCP `mtu` and `tti` are preserved in both directions. Omitted values use
   Core defaults; Core validates their ranges. Legacy KCP `seed` and `headerType`
   are not imported or exported.
-- XHTTP `extra` keeps its complete JSON content, including nested settings.
-  `fm` carries FinalMask masks and all Core-supported `quicParams` fields.
+- XHTTP `extra` keeps its JSON content, including nested settings, while
+  normalizing legacy incompatibilities inside `extra` (`headers.Host` lifted to
+  outer `host`, and nested `downloadSettings` `allowInsecure` / `fp=none` /
+  `gun`). `fm` carries FinalMask masks and all Core-supported `quicParams`
+  fields.
 - TLS `ech`, `pcs`, `vcn` and REALITY `pbk`, `sid`, `pqv`, `spx` are preserved
   alongside `sni`, `fp` and TLS `alpn`. On standard VMessAEAD / VLESS URIs, an
   omitted `sni` uses the remote host, not the WebSocket HTTP host; on legacy

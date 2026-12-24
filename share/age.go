@@ -62,7 +62,7 @@ func GenerateAgeKeyPair(keyType AgeKeyType) (*AgeKeyPair, error) {
 }
 
 func decryptShareText(links, secretKey string) (string, bool, error) {
-	text := strings.TrimSpace(FixWindowsReturn(links))
+	text := strings.TrimSpace(stripUTF8BOM(FixWindowsReturn(links)))
 	if !strings.HasPrefix(text, ageArmorHeader) {
 		return links, false, nil
 	}

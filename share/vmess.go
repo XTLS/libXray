@@ -15,21 +15,16 @@ type vmessTLSField string
 
 func (v *vmessTLSField) UnmarshalJSON(data []byte) error {
 	trimmed := strings.TrimSpace(string(data))
-	switch strings.ToLower(trimmed) {
-	case "", "null", "false", "0":
-		*v = ""
-		return nil
-	case "true", "1":
-		*v = "tls"
-		return nil
-	}
 	var s string
 	if err := json.Unmarshal(data, &s); err == nil {
-		*v = vmessTLSField(s)
-		return nil
+		trimmed = strings.TrimSpace(s)
 	}
-	// Ignore unexpected scalar types by falling back to plaintext.
-	*v = ""
+	switch strings.ToLower(trimmed) {
+	case "tls", "true", "1":
+		*v = "tls"
+	default:
+		*v = ""
+	}
 	return nil
 }
 
@@ -75,17 +70,9 @@ func parseVMessShareLink(text string) (*conf.OutboundDetourConfig, error) {
 }
 
 func parseStdVMessLink(text string) (*conf.OutboundDetourConfig, error) {
-	parsed, err := parseShareURI(text)
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
-	}
-	port, err := parseSharePort(parsed.URL.Port())
-	if err != nil {
-		return nil, err
-	}
-	host := parsed.URL.Hostname()
-	if host == "" {
-		return nil, fmt.Errorf("missing vmess host")
 	}
 	id := decodedUserInfo(parsed.URL)
 	if id == "" {
@@ -188,12 +175,10 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 			tlsSettings.ALPN = new(conf.StringList(strings.Split(alpn, ",")))
 		}
 		if tlsSettings.ServerName == "" {
-			if canonical, ok := canonicalShareNetwork(fields.Network); ok {
-				switch canonical {
-				case "ws", "httpupgrade", "xhttp":
-					if host := strings.TrimSpace(qr.Host); host != "" {
-						tlsSettings.ServerName = host
-					}
+			switch fields.Network {
+			case "ws", "httpupgrade", "xhttp":
+				if host := strings.TrimSpace(qr.Host); host != "" {
+					tlsSettings.ServerName = host
 				}
 			}
 			if tlsSettings.ServerName == "" {
@@ -211,14 +196,7 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 }
 
 func transportFieldsFromVMessQR(qr vmessQRCode) shareTransportFields {
-	rawNet := strings.ToLower(strings.TrimSpace(qr.Net))
-	if rawNet == "" {
-		rawNet = "raw"
-	}
-	net := rawNet
-	if canonical, ok := canonicalShareNetwork(rawNet); ok {
-		net = canonical
-	}
+	net := resolveShareNetwork(qr.Net)
 	fields := shareTransportFields{
 		Network: net,
 	}
@@ -233,18 +211,17 @@ func transportFieldsFromVMessQR(qr vmessQRCode) shareTransportFields {
 	case "xhttp":
 		fields.Host = qr.Host
 		fields.Path = qr.Path
-		if mode := strings.TrimSpace(qr.Type); !strings.EqualFold(mode, "none") {
+		switch mode := strings.ToLower(strings.TrimSpace(qr.Type)); mode {
+		case "auto", "packet-up", "stream-up", "stream-one":
 			fields.XHTTPMode = mode
 		}
 		fields.ExtraJSON = rawJSONFieldToString(qr.Extra)
 	case "grpc":
 		fields.GrpcAuthority = qr.Host
 		fields.GrpcServiceName = qr.Path
-		mode := strings.ToLower(strings.TrimSpace(qr.Type))
-		if mode == "none" {
-			mode = ""
+		if strings.EqualFold(strings.TrimSpace(qr.Type), "multi") {
+			fields.GrpcMode = "multi"
 		}
-		fields.GrpcMode = mode
 	}
 	fields.FMJSON = rawJSONFieldToString(qr.FM)
 	return fields

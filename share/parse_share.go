@@ -122,15 +122,7 @@ func splitHostPortStrict(hostPort string) (string, uint16, error) {
 }
 
 func parseVLessShareLink(text string) (*conf.OutboundDetourConfig, error) {
-	parsed, err := parseShareURI(text)
-	if err != nil {
-		return nil, err
-	}
-	host := parsed.URL.Hostname()
-	if host == "" {
-		return nil, fmt.Errorf("missing vless host")
-	}
-	port, err := parseSharePort(parsed.URL.Port())
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
 	}
@@ -171,15 +163,7 @@ func parseVLessShareLink(text string) (*conf.OutboundDetourConfig, error) {
 }
 
 func parseTrojanShareLink(text string) (*conf.OutboundDetourConfig, error) {
-	parsed, err := parseShareURI(text)
-	if err != nil {
-		return nil, err
-	}
-	host := parsed.URL.Hostname()
-	if host == "" {
-		return nil, fmt.Errorf("missing trojan host")
-	}
-	port, err := parseSharePort(parsed.URL.Port())
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
 	}

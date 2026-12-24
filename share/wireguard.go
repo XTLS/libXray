@@ -36,15 +36,7 @@ type wireGuardPeerJSON struct {
 // parseWireGuardShareLink parses wireguard:// and wg:// share URIs aligned with
 // v2rayN's WireguardFmt.Resolve.
 func parseWireGuardShareLink(text string) (*conf.OutboundDetourConfig, error) {
-	parsed, err := parseShareURI(text)
-	if err != nil {
-		return nil, err
-	}
-	host := parsed.URL.Hostname()
-	if host == "" {
-		return nil, errWireGuardLink
-	}
-	port, err := parseSharePort(parsed.URL.Port())
+	parsed, host, port, err := parseShareURIHostPort(text)
 	if err != nil {
 		return nil, err
 	}
@@ -78,10 +70,12 @@ func parseWireGuardShareLink(text string) (*conf.OutboundDetourConfig, error) {
 	var mtu int32
 	if rawMTU := strings.TrimSpace(parsed.Query.Get("mtu")); rawMTU != "" {
 		val, err := strconv.ParseInt(rawMTU, 10, 32)
-		if err != nil || val <= 0 {
+		if err != nil || val < 0 {
 			return nil, errWireGuardLink
 		}
-		mtu = int32(val)
+		if val > 0 {
+			mtu = int32(val)
+		}
 	}
 
 	var keepAlive uint32
@@ -389,7 +383,7 @@ func wireguardShareLink(proxy conf.OutboundDetourConfig) (*url.URL, error) {
 	}
 	for _, allowed := range peer.AllowedIPs {
 		trimmed := strings.TrimSpace(allowed)
-		if trimmed != "" && trimmed != "0.0.0.0/0" && trimmed != "::/0" {
+		if trimmed != "" && trimmed != "0.0.0.0/0" && trimmed != "::/0" && trimmed != "::0/0" {
 			return nil, errWireGuardLink
 		}
 	}

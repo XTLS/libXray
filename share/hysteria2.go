@@ -18,15 +18,10 @@ var errHysteria2Link = errors.New("unsupported or invalid Hysteria2 share link")
 // only that port component before parsing; split fragment and query first so
 // unescaped characters in remarks or query parameters never break parsing.
 func hysteria2URL(text string) (*parsedShareURI, conf.PortList, error) {
-	mainPart, fragment := splitShareFragment(text)
-	scheme, rest, found := strings.Cut(mainPart, "://")
-	if !found {
+	lowerScheme, authorityAndPath, rawQuery, fragment, ok := splitShareURIParts(text)
+	if !ok {
 		return nil, conf.PortList{}, errHysteria2Link
 	}
-	lowerScheme := strings.ToLower(scheme)
-
-	authorityAndPath, rawQuery, _ := strings.Cut(rest, "?")
-	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
 	pathEnd := strings.IndexByte(authorityAndPath, '/')
 	authority, pathSuffix := authorityAndPath, ""
 	if pathEnd >= 0 {
