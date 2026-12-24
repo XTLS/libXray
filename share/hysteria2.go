@@ -25,7 +25,7 @@ func hysteria2URL(text string) (*parsedShareURI, conf.PortList, error) {
 	}
 	lowerScheme := strings.ToLower(scheme)
 
-	authorityAndPath, rawQuery, hasQuery := strings.Cut(rest, "?")
+	authorityAndPath, rawQuery, _ := strings.Cut(rest, "?")
 	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
 	pathEnd := strings.IndexByte(authorityAndPath, '/')
 	authority, pathSuffix := authorityAndPath, ""
@@ -60,26 +60,11 @@ func hysteria2URL(text string) (*parsedShareURI, conf.PortList, error) {
 		return nil, conf.PortList{}, err
 	}
 	baseURI := lowerScheme + "://" + user + host + ":" + strconv.Itoa(int(ports.Range[0].From)) + pathSuffix
-	link, err := url.Parse(baseURI)
-	if err != nil {
-		sanitized := escapeStrayPercent(baseURI)
-		if sanitized != baseURI {
-			link, err = url.Parse(sanitized)
-		}
-	}
+	link, err := parseBaseURLWithRetry(baseURI)
 	if err != nil || link.Hostname() == "" || (link.Path != "" && link.Path != "/") {
 		return nil, conf.PortList{}, errHysteria2Link
 	}
-	link.Fragment = fragment
-	link.RawQuery = rawQuery
-
-	return &parsedShareURI{
-		Scheme:   lowerScheme,
-		URL:      link,
-		Query:    parseShareQuery(rawQuery),
-		Fragment: fragment,
-		HasQuery: hasQuery && rawQuery != "",
-	}, ports, nil
+	return newParsedShareURI(lowerScheme, link, rawQuery, fragment), ports, nil
 }
 
 func hysteria2Ports(text string) (conf.PortList, error) {

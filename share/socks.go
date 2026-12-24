@@ -38,37 +38,13 @@ func parseSocksStandardLink(text string) (*conf.OutboundDetourConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	var username, password string
-	if parsed.URL.User != nil {
-		if pass, ok := parsed.URL.User.Password(); ok {
-			username = parsed.URL.User.Username()
-			password = pass
-		} else if raw := parsed.URL.User.Username(); raw != "" {
-			if u, p, ok := strings.Cut(raw, ":"); ok {
-				username = u
-				password = p
-			} else {
-				decoded, err := decodeBase64Text(raw)
-				if err != nil {
-					return nil, err
-				}
-				u, p, ok := strings.Cut(decoded, ":")
-				if !ok {
-					return nil, fmt.Errorf("unsupported socks userinfo")
-				}
-				username = u
-				password = p
-			}
-		}
+	username, password, err := parseUserPassUserInfo(parsed.URL.User, false)
+	if err != nil {
+		return nil, err
 	}
-
-	var stream *conf.StreamConfig
-	if parsed.HasQuery {
-		stream, err = streamSettingsFromParsedURI(parsed)
-		if err != nil {
-			return nil, err
-		}
+	stream, err := streamSettingsFromParsedURI(parsed)
+	if err != nil {
+		return nil, err
 	}
 	return buildSocksOutbound(parsed.Fragment, host, port, username, password, stream)
 }
@@ -91,17 +67,7 @@ func parseSocksLegacyLink(text string) (*conf.OutboundDetourConfig, error) {
 		body = decoded
 	}
 
-	at := strings.LastIndexByte(body, '@')
-	if at <= 0 || at == len(body)-1 {
-		return nil, errInvalidShareURI
-	}
-	userPart := body[:at]
-	hostPort := body[at+1:]
-	username, password, ok := strings.Cut(userPart, ":")
-	if !ok {
-		return nil, fmt.Errorf("unsupported legacy socks userinfo")
-	}
-	host, port, err := splitHostPortStrict(hostPort)
+	username, password, host, port, err := splitLegacyUserHostPort(body, false)
 	if err != nil {
 		return nil, err
 	}

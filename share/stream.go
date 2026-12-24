@@ -1,10 +1,40 @@
 package share
 
 import (
+	"encoding/base64"
 	"strings"
 
 	"github.com/xtls/xray-core/infra/conf"
 )
+
+// normalizeFingerprint normalizes common client sentinel values like "none" to
+// empty string so Xray-core does not reject them as unknown fingerprints.
+func normalizeFingerprint(fp string) string {
+	fp = strings.TrimSpace(fp)
+	if strings.EqualFold(fp, "none") {
+		return ""
+	}
+	return fp
+}
+
+// normalizeRealityPublicKey normalizes standard or padded Base64 32-byte keys
+// to Xray-core's required RawURLEncoding. Invalid values are returned unchanged
+// so Xray-core's builder still rejects malformed keys.
+func normalizeRealityPublicKey(pbk string) string {
+	pbk = strings.TrimSpace(pbk)
+	if pbk == "" {
+		return ""
+	}
+	if decoded, err := base64.RawURLEncoding.DecodeString(pbk); err == nil && len(decoded) == 32 {
+		return pbk
+	}
+	normalized := strings.TrimRight(pbk, "=")
+	normalized = strings.NewReplacer("+", "-", "/", "_").Replace(normalized)
+	if decoded, err := base64.RawURLEncoding.DecodeString(normalized); err == nil && len(decoded) == 32 {
+		return base64.RawURLEncoding.EncodeToString(decoded)
+	}
+	return pbk
+}
 
 func streamSettingsFromParsedURI(parsed *parsedShareURI) (*conf.StreamConfig, error) {
 	if parsed.Query.Len() == 0 && parsed.Scheme != "trojan" {

@@ -1,8 +1,8 @@
 package share
 
 import (
-	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 )
@@ -14,7 +14,6 @@ type parsedShareURI struct {
 	URL      *url.URL
 	Query    shareQuery
 	Fragment string
-	HasQuery bool
 }
 
 // parseShareURI parses a share-link URI with tolerant handling for real-world
@@ -26,21 +25,23 @@ type parsedShareURI struct {
 //   - normalizes the scheme to lowercase;
 //   - preserves '+' in userinfo and tolerates unescaped '%' in authority.
 func parseShareURI(raw string) (*parsedShareURI, error) {
-	mainPart, rawFragment, hasFragment := strings.Cut(raw, "#")
-	fragment := ""
-	if hasFragment {
-		fragment = lenientPathUnescape(rawFragment)
-	}
-
+	mainPart, fragment := splitShareFragment(raw)
 	scheme, rest, found := strings.Cut(mainPart, "://")
 	if !found || scheme == "" {
 		return nil, &url.Error{Op: "parse", URL: raw, Err: errInvalidShareURI}
 	}
 	lowerScheme := strings.ToLower(scheme)
 
-	authorityAndPath, rawQuery, hasQuery := strings.Cut(rest, "?")
+	authorityAndPath, rawQuery, _ := strings.Cut(rest, "?")
 	authorityAndPath = escapeUserInfoSlash(authorityAndPath)
-	baseURI := lowerScheme + "://" + authorityAndPath
+	parsed, err := parseBaseURLWithRetry(lowerScheme + "://" + authorityAndPath)
+	if err != nil {
+		return nil, err
+	}
+	return newParsedShareURI(lowerScheme, parsed, rawQuery, fragment), nil
+}
+
+func parseBaseURLWithRetry(baseURI string) (*url.URL, error) {
 	parsed, err := url.Parse(baseURI)
 	if err != nil {
 		// Retry after escaping stray '%' characters (e.g. unescaped '%' in password).
@@ -52,16 +53,18 @@ func parseShareURI(raw string) (*parsedShareURI, error) {
 			return nil, err
 		}
 	}
-	parsed.Fragment = fragment
-	parsed.RawQuery = rawQuery
+	return parsed, nil
+}
 
+func newParsedShareURI(scheme string, link *url.URL, rawQuery, fragment string) *parsedShareURI {
+	link.Fragment = fragment
+	link.RawQuery = rawQuery
 	return &parsedShareURI{
-		Scheme:   lowerScheme,
-		URL:      parsed,
+		Scheme:   scheme,
+		URL:      link,
 		Query:    parseShareQuery(rawQuery),
 		Fragment: fragment,
-		HasQuery: hasQuery && rawQuery != "",
-	}, nil
+	}
 }
 
 // decodedUserInfo returns RFC 3986 percent-decoded userinfo from u.User without
@@ -74,6 +77,65 @@ func decodedUserInfo(u *url.URL) string {
 		return u.User.Username() + ":" + password
 	}
 	return u.User.Username()
+}
+
+// parseUserPassUserInfo decodes plain user:pass, percent-encoded user%3Apass,
+// or Base64(user:pass) credentials from url.Userinfo. When requireBoth is true,
+// both parts must be non-empty (e.g., Shadowsocks method:password).
+func parseUserPassUserInfo(user *url.Userinfo, requireBoth bool) (string, string, error) {
+	if user == nil {
+		if requireBoth {
+			return "", "", fmt.Errorf("missing user info")
+		}
+		return "", "", nil
+	}
+	if password, ok := user.Password(); ok {
+		username := user.Username()
+		if requireBoth && (username == "" || password == "") {
+			return "", "", fmt.Errorf("missing user info field")
+		}
+		return username, password, nil
+	}
+	raw := user.Username()
+	if raw == "" {
+		if requireBoth {
+			return "", "", fmt.Errorf("missing user info")
+		}
+		return "", "", nil
+	}
+	if left, right, ok := strings.Cut(raw, ":"); ok {
+		if requireBoth && (left == "" || right == "") {
+			return "", "", fmt.Errorf("missing user info field")
+		}
+		return left, right, nil
+	}
+	decoded, err := decodeBase64Text(raw)
+	if err != nil {
+		return "", "", err
+	}
+	left, right, ok := strings.Cut(decoded, ":")
+	if !ok || (requireBoth && (left == "" || right == "")) {
+		return "", "", fmt.Errorf("unsupported user info")
+	}
+	return left, right, nil
+}
+
+// splitLegacyUserHostPort parses a decoded "left:right@host:port" payload,
+// splitting on the last '@' because passwords may contain '@'.
+func splitLegacyUserHostPort(decoded string, requireBoth bool) (left, right, host string, port uint16, err error) {
+	at := strings.LastIndexByte(decoded, '@')
+	if at <= 0 || at == len(decoded)-1 {
+		return "", "", "", 0, errInvalidShareURI
+	}
+	left, right, ok := strings.Cut(decoded[:at], ":")
+	if !ok || (requireBoth && (left == "" || right == "")) {
+		return "", "", "", 0, fmt.Errorf("invalid legacy userinfo")
+	}
+	host, port, err = splitHostPortStrict(decoded[at+1:])
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	return left, right, host, port, nil
 }
 
 type shareQuery struct {
@@ -195,40 +257,6 @@ func escapeStrayPercent(s string) string {
 
 func isHexDigit(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
-// normalizeFingerprint normalizes common client sentinel values like "none" to
-// empty string so Xray-core does not reject them as unknown fingerprints.
-func normalizeFingerprint(fp string) string {
-	fp = strings.TrimSpace(fp)
-	if strings.EqualFold(fp, "none") {
-		return ""
-	}
-	return fp
-}
-
-// normalizeRealityPublicKey normalizes standard or padded Base64 32-byte keys
-// to Xray-core's required RawURLEncoding. Invalid values are returned unchanged
-// so Xray-core's builder still rejects malformed keys.
-func normalizeRealityPublicKey(pbk string) string {
-	pbk = strings.TrimSpace(pbk)
-	if pbk == "" {
-		return ""
-	}
-	if decoded, err := base64.RawURLEncoding.DecodeString(pbk); err == nil && len(decoded) == 32 {
-		return pbk
-	}
-	normalized := strings.TrimRight(pbk, "=")
-	normalized = strings.NewReplacer("+", "-", "/", "_").Replace(normalized)
-	if decoded, err := base64.RawURLEncoding.DecodeString(normalized); err == nil && len(decoded) == 32 {
-		return base64.RawURLEncoding.EncodeToString(decoded)
-	}
-	return pbk
-}
-
-// stripUTF8BOM removes a leading UTF-8 BOM if present.
-func stripUTF8BOM(s string) string {
-	return strings.TrimPrefix(s, "\uFEFF")
 }
 
 // escapeUserInfoSlash percent-encodes unescaped '/' characters inside userinfo

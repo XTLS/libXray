@@ -241,15 +241,17 @@ Design notes:
    standard and legacy Base64 JSON, `trojan://`, `ss://` SIP002/legacy/plugins,
    `socks://`/`socks5://`, `hysteria2://`/`hy2://`, `wireguard://`/`wg://`),
    SIP008 Shadowsocks JSON, `wg-quick` INI configs, and Xray JSON `outbounds`
-   (normalizing single-element legacy `vnext[0]`/`servers[0]` to flat v26
-   settings and ignoring `allowInsecure`), validating each parsed outbound with
-   the current Xray-core config builder. Invalid outbounds are omitted, and the
-   method fails if none remain. Validation does not create or start an Xray
-   instance. Xray JSON input is treated as a node source: only its root
-   `outbounds` are retained, and all other root fields are ignored. The response
-   contains only fields supported by libXray share outbounds; unsupported and
-   generated empty fields are omitted. Opaque XHTTP `extra` and FinalMask mask
-   `settings` JSON remain unchanged.
+   (including `http` outbounds, normalizing single-element legacy
+   `vnext[0]`/`servers[0]` to flat v26 settings, lifting `headers.Host`, and
+   ignoring `allowInsecure`/`insecure` everywhere including Hysteria2 and XHTTP
+   `downloadSettings`), validating each parsed outbound with the current
+   Xray-core config builder. Invalid outbounds are omitted, and the method fails
+   if none remain. Validation does not create or start an Xray instance. Xray
+   JSON input is treated as a node source: only its root `outbounds` are
+   retained, and all other root fields are ignored. The response contains only
+   fields supported by libXray share outbounds; unsupported and generated empty
+   fields are omitted. Opaque XHTTP `extra` and FinalMask mask `settings` JSON
+   remain unchanged.
    Every successful response contains only the projected `outbounds` list.
    Its optional `age.secretKey` decrypts official age ASCII armor in memory
    before the existing parser runs. Plaintext input remains unchanged.
@@ -425,19 +427,31 @@ meaning as the local bind address.
 
 Convert Xray JSON to VMessAEAD / VLESS share links following
 [Xray-core discussion #716](https://github.com/XTLS/Xray-core/discussions/716).
-Hysteria2, SS, SOCKS and Trojan share links are also supported. VMess always generates
-an AEAD URI, not the legacy QR-code format.
+Hysteria2, WireGuard (`wireguard://`), SS, SOCKS, and Trojan share links are
+also supported. VMess always generates an AEAD URI, not the legacy QR-code
+format.
 
-Outbounds without a supported share-link format are skipped. Conversion fails
-if no share links can be generated.
+Outbounds without a supported share-link format (or with settings that cannot be
+losslessly represented, such as WireGuard `noKernelTun` or custom `allowedIPs`)
+are skipped. Conversion fails if no share links can be generated.
 
 ### parse_share
 
-Parse VMessAEAD / VLESS, Hysteria2, SS, SOCKS and Trojan share links into Xray JSON.
-Legacy VMessQrCode links (`vmess://Base64(JSON)`) are not supported.
+Parse VMess (both standard AEAD URIs and legacy `vmess://Base64(JSON)` QR links),
+VLESS, Hysteria2 (`hysteria2://`, `hy2://`), Shadowsocks (`ss://` SIP002, legacy
+full-Base64, SIP002 `obfs-local`/`simple-obfs` & `v2ray-plugin`, and SIP008 JSON),
+SOCKS (`socks://`, `socks5://`, plaintext/Base64/legacy auth), Trojan, and
+WireGuard (`wireguard://`, `wg://`, and `wg-quick` INI) into Xray JSON.
 
-Xray JSON node input and Base64 / Age subscription wrappers remain supported.
-Clash/Mihomo configurations remain unsupported.
+Xray JSON node input (including `http` outbounds) and Base64 / Age subscription
+wrappers remain supported. Single-element legacy Xray JSON `settings.vnext[0]`
+and `settings.servers[0]` are normalized to Xray-core v26 flat `settings`;
+multi-element arrays remain rejected. Legacy `allowInsecure` (including inside
+XHTTP `downloadSettings`) is stripped so strict TLS verification stays enabled,
+`wsSettings`/`httpupgradeSettings`/`xhttpSettings` `headers.Host` is lifted into
+`host` and removed from `headers`, `type=gun` normalizes to `grpc`, `fp=none` is
+cleared, and `peer=` is accepted as an SNI alias. Clash/Mihomo configurations
+remain unsupported.
 
 Hysteria2 accepts `hysteria2://` and `hy2://` using the
 [official URI scheme](https://v2.hysteria.network/docs/developers/URI-Scheme/):
@@ -448,8 +462,10 @@ hopping (30 seconds by default; `hop-interval` must be at least 5 seconds).
 Legacy `ports` / `mport` queries are accepted and exported as authority ports.
 Legacy `up` / `down` values are imported as client-local QUIC tuning, not exported.
 
-TLS is mandatory. `insecure=true` / `allowInsecure=true` and `pinSHA256` are
-rejected: the bundled Core cannot preserve those Hysteria TLS semantics.
+TLS is mandatory. Aligned with VLESS/Trojan, `insecure` / `allowInsecure` query
+parameters are ignored (strict TLS verification remains enabled) and duplicate
+query parameters use the first value. `pinSHA256` remains rejected: the bundled
+Core cannot preserve Hysteria leaf-pinning semantics.
 Explicit Xray `fp`, `alpn`, `ech`, `pcs` and `vcn` extensions retain their Xray
 meaning. Export rejects TLS/mask settings that cannot be represented, rather
 than silently dropping security or obfuscation. Client-local QUIC tuning is
@@ -466,8 +482,10 @@ where supported by the bundled Core:
 - XHTTP `extra` keeps its complete JSON content, including nested settings.
   `fm` carries FinalMask masks and all Core-supported `quicParams` fields.
 - TLS `ech`, `pcs`, `vcn` and REALITY `pbk`, `sid`, `pqv`, `spx` are preserved
-  alongside `sni`, `fp` and TLS `alpn`. An omitted `sni` uses the remote host,
-  not the WebSocket HTTP host.
+  alongside `sni`, `fp` and TLS `alpn`. On standard VMessAEAD / VLESS URIs, an
+  omitted `sni` uses the remote host, not the WebSocket HTTP host; on legacy
+  `vmess://Base64(JSON)` QR links, an omitted `sni` falls back to `host` for
+  `ws` / `httpupgrade` / `xhttp` before falling back to `add`.
 - Native transport aliases retain their settings when exported. RAW/TCP links
   use `type=tcp`; query values use percent-encoded spaces.
 - gRPC supports `gun` and `multi`. The bundled Core does not support `guna`

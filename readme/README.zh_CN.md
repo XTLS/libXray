@@ -182,7 +182,7 @@ void CGoFree(char* value);
 3. `SetTunFd` 已删除。如果 fd 只能在运行时获得，请在调用 `runXray` 前把 `xray.tun.fd` 写入 Xray 配置根 `env` 对象。
 4. `countGeoData` 不依赖 Xray 配置，因此通过 method payload 的 `datDir` 传入数据目录。
 5. 完整的 UTF-8 编码 Invoke 请求和响应 JSON 包体限制为 16 MiB。任一方向超过限制时，Invoke 将返回 `success: false`、`data: null` 和对应的大小限制错误。
-6. `convertShareLinksToXrayJson` 支持分享链接（`vless://`、标准及传统 Base64 JSON `vmess://`、`trojan://`、SIP002/传统全量 Base64/插件 `ss://`、`socks://`/`socks5://`、`hysteria2://`/`hy2://`、`wireguard://`/`wg://`）、SIP008 JSON、`wg-quick` INI 配置以及 Xray JSON `outbounds`（自动将单元素旧版 `vnext[0]`/`servers[0]` 规范化为 v26 扁平 `settings` 并忽略 `allowInsecure`），并使用当前 Xray-core 配置构建器校验每个已解析的 outbound。无效 outbound 会被忽略；如果没有剩余的有效 outbound，该方法返回失败。校验不会创建或启动 Xray instance。Xray JSON 输入仅作为节点来源，只保留根级 `outbounds`，忽略其他根字段。响应仅包含 libXray 分享出站支持的字段，不支持的字段和生成的空字段会被省略；XHTTP `extra` 与 FinalMask mask `settings` 中的原始 JSON 保持不变。每次成功响应仅包含投影后的 `outbounds` 列表。可选的 `age.secretKey` 会在现有解析流程前于内存中解密官方 age ASCII armor；明文输入保持原有行为。
+6. `convertShareLinksToXrayJson` 支持分享链接（`vless://`、标准及传统 Base64 JSON `vmess://`、`trojan://`、SIP002/传统全量 Base64/插件 `ss://`、`socks://`/`socks5://`、`hysteria2://`/`hy2://`、`wireguard://`/`wg://`）、SIP008 JSON、`wg-quick` INI 配置以及 Xray JSON `outbounds`（包含 `http` 出站，自动将单元素旧版 `vnext[0]`/`servers[0]` 规范化为 v26 扁平 `settings`、提升并移除 `headers.Host`，且在 Hysteria2 及 XHTTP `downloadSettings` 等所有位置忽略 `allowInsecure`/`insecure`），并使用当前 Xray-core 配置构建器校验每个已解析的 outbound。无效 outbound 会被忽略；如果没有剩余的有效 outbound，该方法返回失败。校验不会创建或启动 Xray instance。Xray JSON 输入仅作为节点来源，只保留根级 `outbounds`，忽略其他根字段。响应仅包含 libXray 分享出站支持的字段，不支持的字段和生成的空字段会被省略；XHTTP `extra` 与 FinalMask mask `settings` 中的原始 JSON 保持不变。每次成功响应仅包含投影后的 `outbounds` 列表。可选的 `age.secretKey` 会在现有解析流程前于内存中解密官方 age ASCII armor；明文输入保持原有行为。
 7. Xray-core 的系统拨号 DNS client 和 outbound manager 属于进程级状态。`pingBatch`、`testXray` 及对应导出的 Go 入口均取得受管理生命周期锁，在加载/构建配置前拒绝同进程已运行的 `runXray` instance。批量测速在全部 worker 和临时核心关闭后才释放锁，这些操作也彼此串行。由管理 API 之外创建的 instance 不在检测或恢复范围内；可能与它们重叠的调用仍须使用独立进程。
 8. `decodeSubscriptionText` 在可选的 Age 解密后返回完整明文，不解析订阅格式、不投影 outbound、不构造 Xray instance；分类和配置校验由调用方负责。
 
@@ -309,17 +309,16 @@ libXray 使用 `tag` 存储节点名称。`sendThrough` 保留 Xray 原生语义
 ### generate_share
 
 按照 [Xray-core 讨论 #716](https://github.com/XTLS/Xray-core/discussions/716)
-将 Xray JSON 转换为 VMessAEAD / VLESS 分享链接，同时支持 Hysteria2、SS、SOCKS 和 Trojan。
+将 Xray JSON 转换为 VMessAEAD / VLESS 分享链接，同时支持 Hysteria2、WireGuard（`wireguard://`）、SS、SOCKS 和 Trojan。
 VMess 始终生成 AEAD URI，不生成旧版二维码格式。
 
-没有对应分享格式的 outbound 会被跳过；无法生成任何分享链接时返回失败。
+没有对应分享格式或包含无法无损表达配置的 outbound（如 WireGuard 的 `noKernelTun` 或自定义 `allowedIPs`）会被跳过；无法生成任何分享链接时返回失败。
 
 ### parse_share
 
-将 VMessAEAD / VLESS、Hysteria2、SS、SOCKS、Trojan 分享链接解析为 Xray JSON。
-不支持旧版 VMessQrCode 链接（`vmess://Base64(JSON)`）。
+将 VMess（标准 AEAD URI 及旧版 `vmess://Base64(JSON)` 二维码链接）、VLESS、Hysteria2（`hysteria2://`、`hy2://`）、Shadowsocks（`ss://` SIP002、传统全量 Base64、SIP002 `obfs-local`/`simple-obfs` 与 `v2ray-plugin` 插件及 SIP008 JSON）、SOCKS（`socks://`、`socks5://`、明文/Base64/旧版格式）、Trojan 以及 WireGuard（`wireguard://`、`wg://`、`wg-quick` INI）解析为 Xray JSON。
 
-保留 Xray JSON 节点输入以及 Base64 / Age 订阅包装，不支持 Clash/Mihomo 配置。
+保留 Xray JSON 节点输入（含 `http` 出站）以及 Base64 / Age 订阅包装。单元素旧版 `settings.vnext[0]` 与 `settings.servers[0]` 自动规范化为 Xray-core v26 扁平 `settings`（多元素数组仍拒绝）；剥离 `allowInsecure`（含 XHTTP 嵌套 `downloadSettings`）以维持严格 TLS 校验；自动将 `wsSettings`/`httpupgradeSettings`/`xhttpSettings` 中的 `headers.Host` 提升到 `host` 并移除 `headers` 中的 `Host`；支持 `type=gun` → `grpc`、`fp=none` 清空以及 `peer=` 作为 SNI 别名。不支持 Clash/Mihomo 配置。
 
 Hysteria2 接受 `hysteria2://` 和 `hy2://`，遵循
 [官方 URI 格式](https://v2.hysteria.network/docs/developers/URI-Scheme/)：支持可选认证、
@@ -328,8 +327,9 @@ Hysteria2 接受 `hysteria2://` 和 `hy2://`，遵循
 远端定时跳跃，默认 30 秒，`hop-interval` 至少为 5 秒。兼容 `ports` / `mport` 查询参数，
 导出时转为 authority 中的多端口。旧 `up` / `down` 仅导入为客户端 QUIC 调优，不导出。
 
-TLS 必须开启。拒绝 `insecure=true` / `allowInsecure=true` 和 `pinSHA256`，
-因为当前 Core 无法等价表达这些 Hysteria 证书校验语义。显式 Xray 扩展 `fp`、`alpn`、
+TLS 必须开启。与 VLESS/Trojan 保持一致，忽略 `insecure` / `allowInsecure` 查询参数
+（始终维持严格 TLS 证书校验），重复查询参数按首个值生效；仍拒绝 `pinSHA256`，
+因为当前 Core 无法等价表达 Hysteria 叶子证书固定语义。显式 Xray 扩展 `fp`、`alpn`、
 `ech`、`pcs`、`vcn` 保留 Xray 原有语义。无法表达的 TLS 或 mask 设置拒绝导出，
 不静默丢弃安全或混淆配置。客户端 QUIC 调优不属于 URI。不支持 Realm 或 Gecko。
 端口跳跃需要直接 UDP socket；本次恢复不增加链式代理上的跳跃支持。
@@ -343,8 +343,9 @@ VMessAEAD / VLESS 的字段映射遵循
 - XHTTP `extra` 保留完整 JSON 内容，包括嵌套配置。`fm` 保留 FinalMask
   掩饰配置和全部 Core 支持的 `quicParams` 字段。
 - 保留 TLS 的 `ech`、`pcs`、`vcn`，REALITY 的 `pbk`、`sid`、`pqv`、`spx`，
-  以及 `sni`、`fp` 和 TLS `alpn`。省略 `sni` 时使用远端主机，
-  不使用 WebSocket 的 HTTP host。
+  以及 `sni`、`fp` 和 TLS `alpn`。标准 VMessAEAD / VLESS URI 省略 `sni` 时
+  使用远端主机，不使用 WebSocket 的 HTTP host；旧版 `vmess://Base64(JSON)` 链接
+  省略 `sni` 时，对于 `ws` / `httpupgrade` / `xhttp` 会先回退到 `host`，再回退到 `add`。
 - 从原生配置导出时保留传输别名对应的配置。RAW/TCP 链接使用 `type=tcp`，
   查询参数中的空格使用百分号编码。
 - gRPC 支持 `gun` 和 `multi`。当前内置 Core 不支持 `guna` 模式以及

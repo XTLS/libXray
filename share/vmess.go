@@ -9,58 +9,53 @@ import (
 	"github.com/xtls/xray-core/infra/conf"
 )
 
-// vmessFlexInt accepts JSON numbers or quoted numeric strings (and empty string
-// as 0), matching v2rayN's JsonNumberHandling.AllowReadingFromString.
-type vmessFlexInt int
+// vmessTLSField tolerates string, boolean, and numeric JSON representations of
+// the legacy VMess QR "tls" field (e.g. "tls", "", "none", "false", false, true, 0).
+type vmessTLSField string
 
-func (v *vmessFlexInt) UnmarshalJSON(data []byte) error {
+func (v *vmessTLSField) UnmarshalJSON(data []byte) error {
 	trimmed := strings.TrimSpace(string(data))
-	if trimmed == "" || trimmed == "null" || trimmed == `""` {
-		*v = 0
+	switch strings.ToLower(trimmed) {
+	case "", "null", "false", "0":
+		*v = ""
+		return nil
+	case "true", "1":
+		*v = "tls"
 		return nil
 	}
-	if strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
-		unquoted, err := strconv.Unquote(trimmed)
-		if err != nil {
-			return err
-		}
-		trimmed = strings.TrimSpace(unquoted)
-		if trimmed == "" {
-			*v = 0
-			return nil
-		}
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*v = vmessTLSField(s)
+		return nil
 	}
-	parsed, err := strconv.Atoi(trimmed)
-	if err != nil {
-		return err
-	}
-	*v = vmessFlexInt(parsed)
+	// Ignore unexpected scalar types by falling back to plaintext.
+	*v = ""
 	return nil
 }
 
-// vmessQRCode aligns with v2rayN's VmessQRCode DTO.
+// vmessQRCode carries the read fields of v2rayN's VmessQRCode DTO.
+// Unread legacy metadata fields (v, aid, insecure) are intentionally omitted so
+// non-string/non-integer values (e.g. "insecure": true, "v": "2.0") never fail
+// JSON unmarshaling.
 type vmessQRCode struct {
-	V        vmessFlexInt    `json:"v,omitempty"`
-	Ps       string          `json:"ps,omitempty"`
-	Add      string          `json:"add,omitempty"`
-	Port     vmessFlexInt    `json:"port,omitempty"`
-	ID       string          `json:"id,omitempty"`
-	Aid      vmessFlexInt    `json:"aid,omitempty"`
-	Scy      string          `json:"scy,omitempty"`
-	Net      string          `json:"net,omitempty"`
-	Type     string          `json:"type,omitempty"`
-	Host     string          `json:"host,omitempty"`
-	Path     string          `json:"path,omitempty"`
-	TLS      string          `json:"tls,omitempty"`
-	SNI      string          `json:"sni,omitempty"`
-	ALPN     string          `json:"alpn,omitempty"`
-	FP       string          `json:"fp,omitempty"`
-	Insecure string          `json:"insecure,omitempty"`
-	VCN      string          `json:"vcn,omitempty"`
-	PCS      string          `json:"pcs,omitempty"`
-	ECH      string          `json:"ech,omitempty"`
-	Extra    json.RawMessage `json:"extra,omitempty"`
-	FM       json.RawMessage `json:"fm,omitempty"`
+	Ps    string          `json:"ps,omitempty"`
+	Add   string          `json:"add,omitempty"`
+	Port  flexInt         `json:"port,omitempty"`
+	ID    string          `json:"id,omitempty"`
+	Scy   string          `json:"scy,omitempty"`
+	Net   string          `json:"net,omitempty"`
+	Type  string          `json:"type,omitempty"`
+	Host  string          `json:"host,omitempty"`
+	Path  string          `json:"path,omitempty"`
+	TLS   vmessTLSField   `json:"tls,omitempty"`
+	SNI   string          `json:"sni,omitempty"`
+	ALPN  string          `json:"alpn,omitempty"`
+	FP    string          `json:"fp,omitempty"`
+	VCN   string          `json:"vcn,omitempty"`
+	PCS   string          `json:"pcs,omitempty"`
+	ECH   string          `json:"ech,omitempty"`
+	Extra json.RawMessage `json:"extra,omitempty"`
+	FM    json.RawMessage `json:"fm,omitempty"`
 }
 
 func parseVMessShareLink(text string) (*conf.OutboundDetourConfig, error) {
@@ -173,9 +168,11 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 		return nil, err
 	}
 
-	security := strings.ToLower(strings.TrimSpace(qr.TLS))
-	if security == "" {
-		security = "none"
+	// Align with v2rayN: only explicit "tls" enables TLS; empty, "none",
+	// "false", "0", etc. remain plaintext.
+	security := "none"
+	if strings.EqualFold(strings.TrimSpace(string(qr.TLS)), "tls") {
+		security = "tls"
 	}
 	streamSettings.Security = security
 
@@ -191,10 +188,12 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 			tlsSettings.ALPN = new(conf.StringList(strings.Split(alpn, ",")))
 		}
 		if tlsSettings.ServerName == "" {
-			switch canonicalTransportName(fields.Network) {
-			case "ws", "httpupgrade", "xhttp":
-				if host := strings.TrimSpace(qr.Host); host != "" {
-					tlsSettings.ServerName = host
+			if canonical, ok := canonicalShareNetwork(fields.Network); ok {
+				switch canonical {
+				case "ws", "httpupgrade", "xhttp":
+					if host := strings.TrimSpace(qr.Host); host != "" {
+						tlsSettings.ServerName = host
+					}
 				}
 			}
 			if tlsSettings.ServerName == "" {
@@ -212,31 +211,33 @@ func buildVMessQRStream(qr vmessQRCode) (*conf.StreamConfig, error) {
 }
 
 func transportFieldsFromVMessQR(qr vmessQRCode) shareTransportFields {
-	net := strings.ToLower(strings.TrimSpace(qr.Net))
-	if net == "" {
-		net = "raw"
+	rawNet := strings.ToLower(strings.TrimSpace(qr.Net))
+	if rawNet == "" {
+		rawNet = "raw"
+	}
+	net := rawNet
+	if canonical, ok := canonicalShareNetwork(rawNet); ok {
+		net = canonical
 	}
 	fields := shareTransportFields{
 		Network: net,
 	}
 	switch net {
-	case "raw", "tcp":
+	case "raw":
 		fields.HeaderType = strings.TrimSpace(qr.Type)
 		fields.Host = qr.Host
 		fields.Path = qr.Path
-	case "kcp", "mkcp":
-		fields.HeaderType = strings.TrimSpace(qr.Type)
-	case "ws", "websocket", "httpupgrade":
+	case "ws", "httpupgrade":
 		fields.Host = qr.Host
 		fields.Path = qr.Path
-	case "xhttp", "splithttp":
+	case "xhttp":
 		fields.Host = qr.Host
 		fields.Path = qr.Path
 		if mode := strings.TrimSpace(qr.Type); !strings.EqualFold(mode, "none") {
 			fields.XHTTPMode = mode
 		}
 		fields.ExtraJSON = rawJSONFieldToString(qr.Extra)
-	case "grpc", "gun":
+	case "grpc":
 		fields.GrpcAuthority = qr.Host
 		fields.GrpcServiceName = qr.Path
 		mode := strings.ToLower(strings.TrimSpace(qr.Type))

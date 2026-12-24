@@ -7,15 +7,45 @@ import (
 	"strings"
 )
 
+// flexInt accepts JSON numbers or quoted numeric strings (and empty string as
+// 0), matching v2rayN's JsonNumberHandling.AllowReadingFromString.
+type flexInt int
+
+func (v *flexInt) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" || trimmed == `""` {
+		*v = 0
+		return nil
+	}
+	if strings.HasPrefix(trimmed, `"`) && strings.HasSuffix(trimmed, `"`) {
+		unquoted, err := strconv.Unquote(trimmed)
+		if err != nil {
+			return err
+		}
+		trimmed = strings.TrimSpace(unquoted)
+		if trimmed == "" {
+			*v = 0
+			return nil
+		}
+	}
+	parsed, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return err
+	}
+	*v = flexInt(parsed)
+	return nil
+}
+
 // normalizeJSONOutbound normalizes legacy Xray outbound JSON fields before
 // conf.OutboundDetourConfig unmarshaling and Build() validation:
 //   - flattens single-element settings.vnext[0] (vless, vmess) and
 //     settings.servers[0] (trojan, shadowsocks, socks, http) to Xray v26 flat
 //     settings; multi-element arrays are left untouched to fail Build();
-//   - drops tlsSettings.allowInsecure so allowInsecure is never parsed;
+//   - drops tlsSettings.allowInsecure (including inside XHTTP downloadSettings)
+//     so allowInsecure is never parsed;
 //   - normalizes streamSettings network "gun" -> "grpc", fp "none" -> "",
-//     padded/standard Base64 REALITY publicKey -> RawURLEncoding, and lifts
-//     wsSettings/httpupgradeSettings headers.Host into host.
+//     padded/standard Base64 REALITY publicKey -> RawURLEncoding, xhttp mode
+//     casing, and lifts & removes headers.Host on ws/httpupgrade/xhttp.
 func normalizeJSONOutbound(raw json.RawMessage) json.RawMessage {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -29,7 +59,7 @@ func normalizeJSONOutbound(raw json.RawMessage) json.RawMessage {
 		normalizeLegacyOutboundSettings(protocol, settings)
 	}
 	if stream, ok := shareObject(outbound["streamSettings"]); ok {
-		normalizeJSONStreamSettings(stream)
+		normalizeJSONStreamSettings(stream, 0)
 	}
 
 	encoded, err := json.Marshal(outbound)
@@ -50,20 +80,24 @@ func normalizeLegacyOutboundSettings(protocol string, settings map[string]any) {
 	}
 }
 
-func normalizeLegacyVnext(protocol string, settings map[string]any) {
-	rawVnext, exists := settings["vnext"]
+func extractSingleLegacyEntry(settings map[string]any, key string) (map[string]any, bool) {
+	raw, exists := settings[key]
 	if !exists {
-		return
+		return nil, false
 	}
-	if rawVnext == nil {
-		delete(settings, "vnext")
-		return
+	if raw == nil {
+		delete(settings, key)
+		return nil, false
 	}
-	vnext, ok := rawVnext.([]any)
-	if !ok || len(vnext) != 1 {
-		return
+	items, ok := raw.([]any)
+	if !ok || len(items) != 1 {
+		return nil, false
 	}
-	entry, ok := shareObject(vnext[0])
+	return shareObject(items[0])
+}
+
+func normalizeLegacyVnext(protocol string, settings map[string]any) {
+	entry, ok := extractSingleLegacyEntry(settings, "vnext")
 	if !ok {
 		return
 	}
@@ -94,19 +128,7 @@ func normalizeLegacyVnext(protocol string, settings map[string]any) {
 }
 
 func normalizeLegacyFlatServers(protocol string, settings map[string]any) {
-	rawServers, exists := settings["servers"]
-	if !exists {
-		return
-	}
-	if rawServers == nil {
-		delete(settings, "servers")
-		return
-	}
-	servers, ok := rawServers.([]any)
-	if !ok || len(servers) != 1 {
-		return
-	}
-	server, ok := shareObject(servers[0])
+	server, ok := extractSingleLegacyEntry(settings, "servers")
 	if !ok {
 		return
 	}
@@ -124,19 +146,7 @@ func normalizeLegacyFlatServers(protocol string, settings map[string]any) {
 }
 
 func normalizeLegacyUserServers(settings map[string]any) {
-	rawServers, exists := settings["servers"]
-	if !exists {
-		return
-	}
-	if rawServers == nil {
-		delete(settings, "servers")
-		return
-	}
-	servers, ok := rawServers.([]any)
-	if !ok || len(servers) != 1 {
-		return
-	}
-	server, ok := shareObject(servers[0])
+	server, ok := extractSingleLegacyEntry(settings, "servers")
 	if !ok {
 		return
 	}
@@ -180,27 +190,20 @@ func copyNormalizedHostPort(target, source map[string]any) {
 }
 
 func parseJSONPort(value any) (uint16, bool) {
+	var text string
 	switch v := value.(type) {
 	case json.Number:
-		parsed, err := strconv.ParseUint(strings.TrimSpace(v.String()), 10, 16)
-		if err != nil || parsed == 0 {
-			return 0, false
-		}
-		return uint16(parsed), true
-	case float64:
-		if v < 1 || v > 65535 || v != float64(uint16(v)) {
-			return 0, false
-		}
-		return uint16(v), true
+		text = v.String()
 	case string:
-		parsed, err := strconv.ParseUint(strings.TrimSpace(v), 10, 16)
-		if err != nil || parsed == 0 {
-			return 0, false
-		}
-		return uint16(parsed), true
+		text = v
 	default:
 		return 0, false
 	}
+	port, err := parseSharePort(text)
+	if err != nil {
+		return 0, false
+	}
+	return port, true
 }
 
 func copyNormalizedFields(target, source map[string]any, fields ...string) {
@@ -220,7 +223,10 @@ func hasNonEmptyField(object map[string]any, fields ...string) bool {
 	return false
 }
 
-func normalizeJSONStreamSettings(stream map[string]any) {
+func normalizeJSONStreamSettings(stream map[string]any, depth int) {
+	if depth > 2 {
+		return
+	}
 	for _, key := range []string{"network", "method"} {
 		if strings.EqualFold(shareString(stream[key]), "gun") {
 			stream[key] = "grpc"
@@ -236,15 +242,11 @@ func normalizeJSONStreamSettings(stream map[string]any) {
 				delete(tls, key)
 			}
 		}
-		if fp := shareString(tls["fingerprint"]); strings.EqualFold(strings.TrimSpace(fp), "none") {
-			delete(tls, "fingerprint")
-		}
+		normalizeFingerprintField(tls)
 	}
 
 	if reality, ok := shareObject(stream["realitySettings"]); ok {
-		if fp := shareString(reality["fingerprint"]); strings.EqualFold(strings.TrimSpace(fp), "none") {
-			delete(reality, "fingerprint")
-		}
+		normalizeFingerprintField(reality)
 		if pw := shareString(reality["password"]); pw != "" {
 			reality["password"] = normalizeRealityPublicKey(pw)
 		}
@@ -255,25 +257,74 @@ func normalizeJSONStreamSettings(stream map[string]any) {
 
 	for _, key := range []string{"wsSettings", "httpupgradeSettings"} {
 		if transport, ok := shareObject(stream[key]); ok {
-			liftTransportHeaderHost(transport)
+			liftAndStripTransportHeaderHost(transport)
+		}
+	}
+	for _, key := range []string{"xhttpSettings", "splithttpSettings"} {
+		if xhttp, ok := shareObject(stream[key]); ok {
+			normalizeJSONXHTTPSettings(xhttp, depth)
 		}
 	}
 }
 
-func liftTransportHeaderHost(transport map[string]any) {
-	if shareString(transport["host"]) != "" {
+func normalizeJSONXHTTPSettings(xhttp map[string]any, depth int) {
+	if depth > 2 {
 		return
 	}
+	if mode := strings.TrimSpace(shareString(xhttp["mode"])); mode != "" {
+		xhttp["mode"] = strings.ToLower(mode)
+	}
+	liftAndStripTransportHeaderHost(xhttp)
+	if dl, ok := shareObject(xhttp["downloadSettings"]); ok {
+		normalizeJSONStreamSettings(dl, depth+1)
+	}
+	if extra, ok := shareObject(xhttp["extra"]); ok {
+		normalizeJSONXHTTPSettings(extra, depth+1)
+	}
+}
+
+func normalizeFingerprintField(target map[string]any) {
+	if fp := normalizeFingerprint(shareString(target["fingerprint"])); fp == "" {
+		delete(target, "fingerprint")
+	} else {
+		target["fingerprint"] = fp
+	}
+}
+
+func extractHeaderHost(transport map[string]any) string {
 	headers, ok := shareObject(transport["headers"])
 	if !ok {
-		return
+		return ""
 	}
 	for k, v := range headers {
 		if strings.EqualFold(k, "host") {
 			if host := strings.TrimSpace(shareString(v)); host != "" {
-				transport["host"] = host
-				return
+				return host
 			}
 		}
+	}
+	return ""
+}
+
+// liftAndStripTransportHeaderHost copies headers["Host"] into transport["host"]
+// when host is empty, and always removes case-insensitive "host" keys from
+// headers so Xray-core v26 httpupgrade/xhttp builders do not reject the node.
+func liftAndStripTransportHeaderHost(transport map[string]any) {
+	headers, ok := shareObject(transport["headers"])
+	if !ok {
+		return
+	}
+	if shareString(transport["host"]) == "" {
+		if host := extractHeaderHost(transport); host != "" {
+			transport["host"] = host
+		}
+	}
+	for k := range headers {
+		if strings.EqualFold(k, "host") {
+			delete(headers, k)
+		}
+	}
+	if len(headers) == 0 {
+		delete(transport, "headers")
 	}
 }

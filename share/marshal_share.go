@@ -192,11 +192,7 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 				"serverName", "alpn", "fingerprint", "echConfigList",
 				"pinnedPeerCertSha256", "verifyPeerCertByName",
 			)
-			if fp := normalizeFingerprint(shareString(value["fingerprint"])); fp == "" {
-				delete(value, "fingerprint")
-			} else {
-				value["fingerprint"] = fp
-			}
+			normalizeFingerprintField(value)
 			if len(value) > 0 {
 				projected["tlsSettings"] = value
 			}
@@ -207,11 +203,7 @@ func projectShareStream(source map[string]any) (map[string]any, bool) {
 			copyShareFields(value, settings,
 				"serverName", "fingerprint", "shortId", "mldsa65Verify", "spiderX",
 			)
-			if fp := normalizeFingerprint(shareString(value["fingerprint"])); fp == "" {
-				delete(value, "fingerprint")
-			} else {
-				value["fingerprint"] = fp
-			}
+			normalizeFingerprintField(value)
 			if password := shareString(settings["password"]); password != "" {
 				value["password"] = normalizeRealityPublicKey(password)
 			} else if publicKey := shareString(settings["publicKey"]); publicKey != "" {
@@ -239,15 +231,8 @@ func projectShareHostPathTransport(projected, source map[string]any, field strin
 	value := map[string]any{}
 	copyShareFields(value, settings, "host", "path")
 	if shareString(value["host"]) == "" {
-		if headers, ok := shareObject(settings["headers"]); ok {
-			for k, v := range headers {
-				if strings.EqualFold(k, "host") {
-					if host := strings.TrimSpace(shareString(v)); host != "" {
-						value["host"] = host
-						break
-					}
-				}
-			}
+		if host := extractHeaderHost(settings); host != "" {
+			value["host"] = host
 		}
 	}
 	if len(value) > 0 {
@@ -256,7 +241,7 @@ func projectShareHostPathTransport(projected, source map[string]any, field strin
 }
 
 func canonicalShareNetwork(network string) (string, bool) {
-	switch strings.ToLower(network) {
+	switch strings.ToLower(strings.TrimSpace(network)) {
 	case "", "raw", "tcp":
 		return "raw", true
 	case "kcp", "mkcp":

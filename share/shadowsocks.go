@@ -3,7 +3,6 @@ package share
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -42,18 +41,7 @@ func parseShadowsocksLegacyLink(text string) (*conf.OutboundDetourConfig, error)
 	if err != nil {
 		return nil, err
 	}
-	// Split on the LAST '@' because passwords may contain '@'.
-	at := strings.LastIndexByte(decoded, '@')
-	if at <= 0 || at == len(decoded)-1 {
-		return nil, errInvalidShareURI
-	}
-	userInfo := decoded[:at]
-	hostPort := decoded[at+1:]
-	cipher, password, ok := strings.Cut(userInfo, ":")
-	if !ok || cipher == "" || password == "" {
-		return nil, fmt.Errorf("invalid legacy shadowsocks userinfo")
-	}
-	host, port, err := splitHostPortStrict(hostPort)
+	cipher, password, host, port, err := splitLegacyUserHostPort(decoded, true)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +72,7 @@ func parseShadowsocksSIP002Link(text string) (*conf.OutboundDetourConfig, error)
 	if err != nil {
 		return nil, err
 	}
-	cipher, password, err := parseShadowsocksUserInfo(parsed.URL.User)
+	cipher, password, err := parseUserPassUserInfo(parsed.URL.User, true)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +83,7 @@ func parseShadowsocksSIP002Link(text string) (*conf.OutboundDetourConfig, error)
 		if err != nil {
 			return nil, err
 		}
-	} else if parsed.HasQuery {
+	} else {
 		stream, err = streamSettingsFromParsedURI(parsed)
 		if err != nil {
 			return nil, err
@@ -129,41 +117,6 @@ func buildShadowsocksOutbound(
 	outbound.Settings = &settingsRaw
 	outbound.StreamSetting = stream
 	return outbound, nil
-}
-
-func parseShadowsocksUserInfo(user *url.Userinfo) (string, string, error) {
-	if user == nil {
-		return "", "", fmt.Errorf("missing shadowsocks user info")
-	}
-
-	// SIP002 plain user info uses method:password. net/url decodes the
-	// percent-encoded method and password independently in one pass.
-	if password, ok := user.Password(); ok {
-		cipher := user.Username()
-		if cipher == "" || password == "" {
-			return "", "", fmt.Errorf("missing shadowsocks cipher or password")
-		}
-		return cipher, password, nil
-	}
-
-	// Handle percent-encoded separator (method%3Apassword) without double-decoding.
-	username := user.Username()
-	if cipher, password, ok := strings.Cut(username, ":"); ok {
-		if cipher == "" || password == "" {
-			return "", "", fmt.Errorf("missing shadowsocks cipher or password")
-		}
-		return cipher, password, nil
-	}
-
-	decoded, err := decodeBase64Text(username)
-	if err != nil {
-		return "", "", err
-	}
-	cipher, password, ok := strings.Cut(decoded, ":")
-	if !ok || cipher == "" || password == "" {
-		return "", "", fmt.Errorf("unsupported shadowsocks user info")
-	}
-	return cipher, password, nil
 }
 
 // parseShadowsocksPlugin translates v2rayN-supported SIP002/SIP003 plugins
@@ -305,13 +258,13 @@ func unescapeSIP003Opt(s string) string {
 }
 
 type sip008Server struct {
-	Remarks    string       `json:"remarks"`
-	Server     string       `json:"server"`
-	ServerPort vmessFlexInt `json:"server_port"`
-	Method     string       `json:"method"`
-	Password   string       `json:"password"`
-	Plugin     string       `json:"plugin"`
-	PluginOpts string       `json:"plugin_opts"`
+	Remarks    string  `json:"remarks"`
+	Server     string  `json:"server"`
+	ServerPort flexInt `json:"server_port"`
+	Method     string  `json:"method"`
+	Password   string  `json:"password"`
+	Plugin     string  `json:"plugin"`
+	PluginOpts string  `json:"plugin_opts"`
 }
 
 func parseSIP008Servers(elements []json.RawMessage) ([]conf.OutboundDetourConfig, error) {

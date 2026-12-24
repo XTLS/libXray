@@ -15,6 +15,11 @@ func FixWindowsReturn(text string) string {
 	return strings.ReplaceAll(text, "\r\n", "\n")
 }
 
+// stripUTF8BOM removes a leading UTF-8 BOM if present.
+func stripUTF8BOM(s string) string {
+	return strings.TrimPrefix(s, "\uFEFF")
+}
+
 // decodeBase64Text decodes standard or URL-safe base64 (with optional missing padding).
 func decodeBase64Text(text string) (string, error) {
 	text = strings.TrimSpace(text)
@@ -53,9 +58,17 @@ func decodeBase64Text(text string) (string, error) {
 
 // https://github.com/XTLS/Xray-core/discussions/716
 
-var shareSchemes = []string{
-	"vless://", "vmess://", "socks://", "socks5://", "ss://", "trojan://",
-	"hysteria2://", "hy2://", "wireguard://", "wg://",
+var shareSchemeParsers = map[string]func(string) (*conf.OutboundDetourConfig, error){
+	"vless":     parseVLessShareLink,
+	"vmess":     parseVMessShareLink,
+	"socks":     parseSocksShareLink,
+	"socks5":    parseSocksShareLink,
+	"ss":        parseShadowsocksShareLink,
+	"trojan":    parseTrojanShareLink,
+	"hysteria2": parseHysteria2Link,
+	"hy2":       parseHysteria2Link,
+	"wireguard": parseWireGuardShareLink,
+	"wg":        parseWireGuardShareLink,
 }
 
 func hasShareSchemeLine(text string) bool {
@@ -65,11 +78,8 @@ func hasShareSchemeLine(text string) bool {
 		if !found || scheme == "" || strings.ContainsAny(scheme, " \t#") {
 			continue
 		}
-		prefix := strings.ToLower(scheme) + "://"
-		for _, p := range shareSchemes {
-			if prefix == p {
-				return true
-			}
+		if _, ok := shareSchemeParsers[strings.ToLower(scheme)]; ok {
+			return true
 		}
 	}
 	return false
@@ -80,24 +90,11 @@ func parseOutboundShareLink(text string) (*conf.OutboundDetourConfig, error) {
 	if !found || scheme == "" {
 		return nil, errInvalidShareURI
 	}
-	switch strings.ToLower(scheme) {
-	case "hysteria2", "hy2":
-		return parseHysteria2Link(text)
-	case "vmess":
-		return parseVMessShareLink(text)
-	case "ss":
-		return parseShadowsocksShareLink(text)
-	case "socks", "socks5":
-		return parseSocksShareLink(text)
-	case "wireguard", "wg":
-		return parseWireGuardShareLink(text)
-	case "vless":
-		return parseVLessShareLink(text)
-	case "trojan":
-		return parseTrojanShareLink(text)
-	default:
+	parser, ok := shareSchemeParsers[strings.ToLower(scheme)]
+	if !ok {
 		return nil, fmt.Errorf("unsupported link scheme: %s", scheme)
 	}
+	return parser(text)
 }
 
 func parseSharePort(portStr string) (uint16, error) {
@@ -150,7 +147,11 @@ func parseVLessShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		settings.Flow = flow
 	}
 	if enc := strings.TrimSpace(parsed.Query.Get("encryption")); enc != "" {
-		settings.Encryption = enc
+		if strings.EqualFold(enc, "none") {
+			settings.Encryption = "none"
+		} else {
+			settings.Encryption = enc
+		}
 	} else {
 		settings.Encryption = "none"
 	}

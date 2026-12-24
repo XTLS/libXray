@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -16,13 +17,12 @@ import (
 var errWireGuardLink = errors.New("unsupported or invalid WireGuard share link")
 
 type wireGuardSettingsJSON struct {
-	SecretKey   string              `json:"secretKey"`
-	Address     []string            `json:"address,omitempty"`
-	Peers       []wireGuardPeerJSON `json:"peers"`
-	MTU         int32               `json:"mtu,omitempty"`
-	Reserved    []int               `json:"reserved,omitempty"`
-	RemoteDNS   []string            `json:"remoteDNS,omitempty"`
-	NoKernelTun bool                `json:"noKernelTun,omitempty"`
+	SecretKey string              `json:"secretKey"`
+	Address   []string            `json:"address,omitempty"`
+	Peers     []wireGuardPeerJSON `json:"peers"`
+	MTU       int32               `json:"mtu,omitempty"`
+	Reserved  []int               `json:"reserved,omitempty"`
+	RemoteDNS []string            `json:"remoteDNS,omitempty"`
 }
 
 type wireGuardPeerJSON struct {
@@ -93,7 +93,7 @@ func parseWireGuardShareLink(text string) (*conf.OutboundDetourConfig, error) {
 		keepAlive = uint32(val)
 	}
 
-	dns := splitTrimmedCSV(parsed.Query.GetRawDecoded("dns"))
+	dns := filterValidIPs(splitTrimmedCSV(parsed.Query.GetRawDecoded("dns")))
 
 	var stream *conf.StreamConfig
 	if fmJSON := strings.TrimSpace(parsed.Query.Get("fm")); fmJSON != "" {
@@ -306,6 +306,9 @@ func parseWireGuardEndpoint(endpoint string) (string, uint16, error) {
 		}
 		return host, port, nil
 	}
+	if _, err := netip.ParseAddr(endpoint); err == nil {
+		return endpoint, 2408, nil
+	}
 	lastColon := strings.LastIndexByte(endpoint, ':')
 	if lastColon <= 0 {
 		return endpoint, 2408, nil
@@ -377,12 +380,25 @@ func wireguardShareLink(proxy conf.OutboundDetourConfig) (*url.URL, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(settings.SecretKey) == "" || len(settings.Peers) != 1 {
+	if strings.TrimSpace(settings.SecretKey) == "" || len(settings.Peers) != 1 || settings.NoKernelTun {
 		return nil, errWireGuardLink
 	}
 	peer := settings.Peers[0]
 	if peer == nil || strings.TrimSpace(peer.PublicKey) == "" || strings.TrimSpace(peer.Endpoint) == "" {
 		return nil, errWireGuardLink
+	}
+	for _, allowed := range peer.AllowedIPs {
+		trimmed := strings.TrimSpace(allowed)
+		if trimmed != "" && trimmed != "0.0.0.0/0" && trimmed != "::/0" {
+			return nil, errWireGuardLink
+		}
+	}
+	if proxy.StreamSetting != nil {
+		remaining := *proxy.StreamSetting
+		remaining.FinalMask = nil
+		if !reflect.DeepEqual(remaining, conf.StreamConfig{}) {
+			return nil, errWireGuardLink
+		}
 	}
 	host, port, err := splitHostPortStrict(peer.Endpoint)
 	if err != nil {

@@ -151,7 +151,7 @@ func TestParseShadowsocksUserInfo_PlainPercentEncoding(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	cipher, password, err := parseShadowsocksUserInfo(link.User)
+	cipher, password, err := parseUserPassUserInfo(link.User, true)
 	require.NoError(t, err)
 	assert.Equal(t, "aes-128-gcm", cipher)
 	assert.Equal(t, "p@ss:word/with+symbols", password)

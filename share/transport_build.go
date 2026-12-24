@@ -49,40 +49,23 @@ func transportFieldsFromShareQuery(q shareQuery) shareTransportFields {
 	return fields
 }
 
-func canonicalTransportName(network string) string {
-	switch strings.ToLower(strings.TrimSpace(network)) {
-	case "", "raw", "tcp":
-		return "raw"
-	case "kcp", "mkcp":
-		return "kcp"
-	case "ws", "websocket":
-		return "ws"
-	case "grpc", "gun":
-		return "grpc"
-	case "httpupgrade":
-		return "httpupgrade"
-	case "xhttp", "splithttp":
-		return "xhttp"
-	default:
-		return strings.ToLower(strings.TrimSpace(network))
-	}
-}
-
 // buildStreamFromTransportFields builds StreamConfig from normalized share fields (no TLS).
 func buildStreamFromTransportFields(t shareTransportFields) (*conf.StreamConfig, error) {
 	streamSettings := &conf.StreamConfig{}
-	network := strings.ToLower(strings.TrimSpace(t.Network))
-	if network == "" {
-		network = "raw"
+	rawNetwork := strings.ToLower(strings.TrimSpace(t.Network))
+	if rawNetwork == "" {
+		rawNetwork = "raw"
 	}
-	// Xray-core v26 TransportProtocol.Build() no longer accepts "gun"; normalize to "grpc".
-	if network == "gun" {
-		network = "grpc"
+	network := rawNetwork
+	if canonical, ok := canonicalShareNetwork(rawNetwork); ok {
+		network = canonical
 	}
+	// Preserve unknown network names so Xray-core's TransportProtocol.Build()
+	// rejects unsupported transports (such as removed h2/quic).
 	streamSettings.Network = new(conf.TransportProtocol(network))
 
 	switch network {
-	case "raw", "tcp":
+	case "raw":
 		if strings.EqualFold(strings.TrimSpace(t.HeaderType), "http") {
 			var request XrayRawSettingsHeaderRequest
 			if t.Path != "" {
@@ -100,7 +83,7 @@ func buildStreamFromTransportFields(t shareTransportFields) (*conf.StreamConfig,
 			rawSettings.HeaderConfig = headerRawMessage
 			streamSettings.RAWSettings = rawSettings
 		}
-	case "kcp", "mkcp":
+	case "kcp":
 		if t.KCPMTU != "" || t.KCPTTI != "" {
 			mtu, err := parseKCPParameter(t.KCPMTU)
 			if err != nil {
@@ -112,7 +95,7 @@ func buildStreamFromTransportFields(t shareTransportFields) (*conf.StreamConfig,
 			}
 			streamSettings.KCPSettings = &conf.KCPConfig{Mtu: mtu, Tti: tti}
 		}
-	case "ws", "websocket":
+	case "ws":
 		streamSettings.WSSettings = &conf.WebSocketConfig{Path: t.Path, Host: t.Host}
 	case "grpc":
 		grpcMode := strings.ToLower(strings.TrimSpace(t.GrpcMode))
@@ -126,8 +109,12 @@ func buildStreamFromTransportFields(t shareTransportFields) (*conf.StreamConfig,
 		}
 	case "httpupgrade":
 		streamSettings.HTTPUPGRADESettings = &conf.HttpUpgradeConfig{Host: t.Host, Path: t.Path}
-	case "xhttp", "splithttp":
-		xhttpSettings := &conf.SplitHTTPConfig{Host: t.Host, Path: t.Path, Mode: t.XHTTPMode}
+	case "xhttp":
+		xhttpSettings := &conf.SplitHTTPConfig{
+			Host: t.Host,
+			Path: t.Path,
+			Mode: strings.ToLower(strings.TrimSpace(t.XHTTPMode)),
+		}
 		if t.ExtraJSON != "" {
 			if err := json.Unmarshal([]byte(t.ExtraJSON), &xhttpSettings.Extra); err != nil {
 				return nil, err
