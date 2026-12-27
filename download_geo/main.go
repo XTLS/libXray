@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -32,6 +33,8 @@ func downloadFileIfNotExists(url string, writePath string) error {
 	if _, err := os.Stat(writePath); err == nil {
 		fmt.Printf("File already exists: %s, skipping download.\n", writePath)
 		return nil
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 
 	client := http.Client{}
@@ -40,13 +43,29 @@ func downloadFileIfNotExists(url string, writePath string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s: %s", filepath.Base(writePath), resp.Status)
+	}
+
+	// A later build skips any file at writePath, so publish only a complete download.
+	tmp, err := os.CreateTemp(filepath.Dir(writePath), ".geo-*.tmp")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(tmp.Name())
 
-	err = nodep.WriteBytes(body, writePath)
-	return err
+	n, copyErr := io.Copy(tmp, resp.Body)
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n == 0 {
+		return fmt.Errorf("download %s: empty response", filepath.Base(writePath))
+	}
+	return os.Rename(tmp.Name(), writePath)
 }
 
 func saveTimestamp(datDir string, fileName string) error {
