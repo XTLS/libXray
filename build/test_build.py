@@ -21,6 +21,50 @@ class BuildTest(unittest.TestCase):
         (self.root / "build").mkdir()
         self.builder = AndroidBuilder(str(self.root / "build"))
 
+    def test_missing_local_core_preserves_previous_build(self):
+        checkout = self.root / "libXray"
+        (checkout / "build").mkdir(parents=True)
+        for builder_type, directory in (
+            (LinuxBuilder, "linux_so"),
+            (WindowsBuilder, "windows_dll"),
+            (AppleGoBuilder, "apple_xcframework"),
+        ):
+            for snapshot in (True, False):
+                with self.subTest(builder=builder_type.__name__, snapshot=snapshot):
+                    artifact = checkout / directory / "previous"
+                    artifact.parent.mkdir(exist_ok=True)
+                    artifact.write_bytes(b"previous output")
+                    builder = builder_type(str(checkout / "build"), True, snapshot)
+                    with self.assertRaisesRegex(Exception, "local Xray-core dir not found"):
+                        builder.build()
+                    self.assertTrue(artifact.exists())
+                    self.assertEqual(artifact.read_bytes(), b"previous output")
+
+    def test_missing_bridge_preserves_previous_build(self):
+        for builder_type in (LinuxBuilder, WindowsBuilder, AppleGoBuilder):
+            with self.subTest(builder=builder_type.__name__):
+                builder = builder_type(str(self.root / "build"))
+                artifact = Path(builder.framework_dir) / "previous"
+                artifact.parent.mkdir(exist_ok=True)
+                artifact.touch()
+                with patch("app.build.Builder.before_build"):
+                    with self.assertRaisesRegex(Exception, "cgo bridge entrypoint is missing"):
+                        builder.before_build()
+                self.assertTrue(artifact.exists())
+
+    def test_successful_preparation_clears_previous_build(self):
+        (self.root / "cgo_bridge").mkdir()
+        (self.root / "cgo_bridge" / "main.go").touch()
+        for builder_type in (LinuxBuilder, WindowsBuilder, AppleGoBuilder):
+            with self.subTest(builder=builder_type.__name__):
+                builder = builder_type(str(self.root / "build"))
+                artifact = Path(builder.framework_dir) / "previous"
+                artifact.parent.mkdir(exist_ok=True)
+                artifact.touch()
+                with patch("app.build.Builder.before_build"):
+                    builder.before_build()
+                self.assertFalse(artifact.exists())
+
     def test_build_restores_modules_on_success_and_failure(self):
         for fails in (False, True):
             with self.subTest(fails=fails):
