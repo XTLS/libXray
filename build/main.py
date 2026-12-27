@@ -11,6 +11,14 @@ from app.windows import WindowsBuilder
 
 LOCAL_ARG = "local"
 NO_SNAPSHOT_ARG = "--no-snapshot"
+HELP_FLAGS = ("-h", "--help")
+
+BUILDERS = {
+    "android": AndroidBuilder,
+    "linux": LinuxBuilder,
+    "windows": WindowsBuilder,
+}
+APPLE_BUILDERS = {"go": AppleGoBuilder, "gomobile": AppleGoMobileBuilder}
 
 
 def build_dir_path():
@@ -28,41 +36,54 @@ def parse_build_args(args: list[str]) -> tuple[bool, bool]:
 
 
 def main(args: list[str]) -> None:
+    platforms = ",".join(BUILDERS)
+    tools = ",".join(APPLE_BUILDERS)
     parser = argparse.ArgumentParser(
         description="Build libXray native artifacts.",
+        allow_abbrev=False,
         usage=(
-            "%(prog)s {android,linux,windows} [local] [--no-snapshot]\n"
-            "       %(prog)s apple {go,gomobile} [local] [--no-snapshot]"
+            f"%(prog)s {{{platforms}}} [local] [--no-snapshot]\n"
+            f"       %(prog)s apple {{{tools}}} [local] [--no-snapshot]"
         ),
         epilog=(
             "Use local to build from a sibling Xray-core checkout. "
-            "Use --no-snapshot to keep changes to go.mod and go.sum."
+            "Use --no-snapshot to recreate go.mod and go.sum without "
+            "restoring them, even if the build fails."
         ),
     )
-    parser.add_argument("platform", choices=("android", "apple", "linux", "windows"))
-    parser.add_argument("options", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
-    command = parser.parse_args(args)
-    options = command.options
+    parser.add_argument("platform", choices=(*BUILDERS, "apple"))
 
-    if command.platform == "apple":
-        apple_builders = {"go": AppleGoBuilder, "gomobile": AppleGoMobileBuilder}
-        if not options or options[0] not in apple_builders:
-            parser.error("apple requires a build tool: go or gomobile")
+    # Parse only the platform so argparse cannot consume an option separator.
+    if "--" in args:
+        parser.error("unsupported argument: --")
+    if len(args) > 1 and args[0] in HELP_FLAGS:
+        parser.error("help must be the last argument")
+    platform = parser.parse_args(args[:1]).platform
+    options = args[1:]
+    help_requested = bool(options) and options[-1] in HELP_FLAGS
+    if help_requested:
+        options = options[:-1]
+
+    if platform == "apple":
+        if not options and help_requested:
+            parser.print_help()
+            return
+        if not options or options[0] not in APPLE_BUILDERS:
+            parser.error(f"apple requires a build tool: {' or '.join(APPLE_BUILDERS)}")
         tool, *options = options
-        builder_type = apple_builders[tool]
+        builder_type = APPLE_BUILDERS[tool]
     else:
-        builder_type = {
-            "android": AndroidBuilder,
-            "linux": LinuxBuilder,
-            "windows": WindowsBuilder,
-        }[command.platform]
+        builder_type = BUILDERS[platform]
 
     try:
         use_local_xray_core, keep_go_env_snapshot = parse_build_args(options)
     except ValueError as error:
         parser.error(str(error))
 
-    print(sys.argv)
+    if help_requested:
+        parser.print_help()
+        return
+    print([sys.argv[0], *args])
     builder = builder_type(
         build_dir_path(), use_local_xray_core, keep_go_env_snapshot
     )
