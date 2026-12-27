@@ -29,6 +29,9 @@ jobs:
           python-version: "3.x"
           check-latest: true
 
+      - name: Test build scripts
+        run: python3 -B -m unittest discover -s build -v
+
       - name: Download modules
         run: go mod download
 
