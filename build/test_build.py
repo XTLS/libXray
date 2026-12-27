@@ -199,6 +199,14 @@ class BuildTest(unittest.TestCase):
             ["android", "local", "--"],
             ["apple", "go", "--"],
             ["--h"],
+            ["-help"],
+            ["-hh"],
+            ["-help", "--unknown"],
+            ["-h", "-h"],
+            ["--help", "-h"],
+            ["android", "-help"],
+            ["android", "--no-snap"],
+            ["--no-snap"],
             ["--unknown", "--help"],
             ["apple", "--unknown", "--help"],
             ["linux", "--unknown", "--help"],
@@ -216,10 +224,22 @@ class BuildTest(unittest.TestCase):
                 self.assertIn("usage:", stderr.getvalue())
                 self.assertEqual(stdout.getvalue(), "")
 
+    def test_cli_help_returns_without_dispatch(self):
+        for target in ([], ["apple"], ["apple", "go"], ["linux", "local"]):
+            for flag in ("-h", "--help"):
+                with self.subTest(target=target, flag=flag), patch(
+                    "main.build_dir_path", side_effect=AssertionError("unexpected build")
+                ), patch("sys.stdout", new_callable=StringIO) as stdout:
+                    self.assertIsNone(main([*target, flag]))
+                    self.assertIn("usage:", stdout.getvalue())
+
     def test_cli_prints_usage_for_help_and_invalid_arguments(self):
         script = Path(__file__).with_name("main.py")
         for options, status, message in (
             (["--help"], 0, "Build libXray native artifacts"),
+            (["-h"], 0, "Build libXray native artifacts"),
+            (["-help"], 2, "-help"),
+            (["-help", "--unknown"], 2, "-help"),
             (["apple", "--help"], 0, "recreate go.mod"),
             (["linux", "-h"], 0, "restoring them"),
             (["android", "--help"], 0, "go.sum"),
