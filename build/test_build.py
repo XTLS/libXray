@@ -3,6 +3,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import unittest
 from unittest.mock import call, patch
 from uuid import uuid4
@@ -187,6 +188,31 @@ class BuildTest(unittest.TestCase):
                         str(script.parent), *parse_build_args(options)
                     )
                     builder.return_value.build.assert_called_once_with()
+
+    def test_cli_prints_usage_for_help_and_invalid_arguments(self):
+        script = Path(__file__).with_name("main.py")
+        for options, status, message in (
+            (["--help"], 0, "Build libXray native artifacts"),
+            ([], 2, "platform"),
+            (["apple"], 2, "apple requires a build tool"),
+            (["apple", "clang"], 2, "apple requires a build tool"),
+            (["unknown"], 2, "invalid choice"),
+            (["linux", "local", "local"], 2, "unsupported args"),
+            (["windows", "--unknown"], 2, "unsupported args"),
+        ):
+            with self.subTest(options=options):
+                process = subprocess.run(
+                    [sys.executable, "-B", str(script), *options],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(process.returncode, status, process.stderr)
+                usage = process.stderr if status else process.stdout
+                self.assertIn("usage:", usage)
+                self.assertIn(message, usage)
+                self.assertEqual(process.stdout if status else process.stderr, "")
+                self.assertNotIn("Traceback", usage)
 
     def test_android_api_selects_relocation_packing(self):
         for value, api, packing in (
