@@ -1,11 +1,10 @@
 """Run: python3 build/test_build.py. No Go or platform build is run."""
 from pathlib import Path
 import runpy
-import shutil
 import subprocess
 import unittest
 from unittest.mock import call, patch
-from uuid import uuid4
+from tempfile import TemporaryDirectory
 
 from app.android import AndroidBuilder
 from app.apple_go import AppleGoBuilder
@@ -18,15 +17,8 @@ from main import parse_build_args
 
 class BuildTest(unittest.TestCase):
     def setUp(self):
-        self.root = (
-            Path(__file__).resolve().parents[2]
-            / "references"
-            / "onexray-refactor-validation"
-            / "build-scripts"
-            / uuid4().hex
-        )
-        (self.root / "build").mkdir(parents=True)
-        self.addCleanup(shutil.rmtree, self.root)
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix="libxray-build-test-")))
+        (self.root / "build").mkdir()
         self.builder = AndroidBuilder(str(self.root / "build"))
 
     def test_build_restores_modules_on_success_and_failure(self):
