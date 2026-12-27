@@ -90,7 +90,7 @@ func TestCommandWithSetDNSDisabledReachesConfigParsing(t *testing.T) {
 	if wantErr == nil {
 		t.Fatal("malformed JSON was accepted")
 	}
-	path := filepath.Join(commandTestDirectory(t), "xray.json")
+	path := filepath.Join(t.TempDir(), "xray.json")
 	if err := os.WriteFile(path, []byte(invalidConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestCommandWithSetDNSDisabledReachesConfigParsing(t *testing.T) {
 }
 
 func TestCommandReportsActualStartupError(t *testing.T) {
-	directory := commandTestDirectory(t)
+	directory := t.TempDir()
 	path := filepath.Join(directory, "xray.json.error")
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestCommandReportsActualStartupError(t *testing.T) {
 }
 
 func TestCommandClearsStaleErrorBeforeRun(t *testing.T) {
-	path := filepath.Join(commandTestDirectory(t), "xray.json.error")
+	path := filepath.Join(t.TempDir(), "xray.json.error")
 	if err := os.WriteFile(path, []byte("previous failure"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestCommandWithoutErrorFilePreservesStderr(t *testing.T) {
 }
 
 func TestCommandRejectsUnwritableErrorFileBeforeRun(t *testing.T) {
-	path := filepath.Join(commandTestDirectory(t), "missing", "error")
+	path := filepath.Join(t.TempDir(), "missing", "error")
 	args := []string{"run", "-dns", "8.8.8.8:53", "-config", "xray.json", "-error-file", path}
 	var stdout, stderr bytes.Buffer
 	code := execute(args, func(runOptions) error {
@@ -181,18 +181,4 @@ func TestCommandRejectsUnwritableErrorFileBeforeRun(t *testing.T) {
 	if code != 1 || !bytes.Contains(stderr.Bytes(), []byte(path)) {
 		t.Fatalf("missing file error: code=%d, stderr=%q", code, stderr.String())
 	}
-}
-
-func commandTestDirectory(t *testing.T) string {
-	t.Helper()
-	root := filepath.Join("..", "..", "references", "libxray-desktop-tests")
-	if err := os.MkdirAll(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	directory, err := os.MkdirTemp(root, "command-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(directory) })
-	return directory
 }
