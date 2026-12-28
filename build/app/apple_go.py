@@ -29,8 +29,6 @@ class AppleGoBuilder(Builder):
     ):
         super().__init__(build_dir, use_local_xray_core, keep_go_env_snapshot)
         self.framework_dir = os.path.join(self.lib_dir, "apple_xcframework")
-        delete_dir_if_exists(self.framework_dir)
-        create_dir_if_not_exists(self.framework_dir)
         self.lib_file = "libXray.a"
         self.lib_header_file = "libXray.h"
         self.module_map_file = "module.modulemap"
@@ -102,8 +100,9 @@ class AppleGoBuilder(Builder):
 
     def before_build(self):
         super().before_build()
-        self.clean_lib_dirs(["LibXray.xcframework"])
         self.prepare_static_lib()
+        delete_dir_if_exists(self.framework_dir)
+        self.clean_lib_dirs(["LibXray.xcframework"])
 
     def build(self):
         self.snapshot_go_env()

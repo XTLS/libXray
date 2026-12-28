@@ -23,6 +23,75 @@ class BuildTest(unittest.TestCase):
         (self.root / "build").mkdir()
         self.builder = AndroidBuilder(str(self.root / "build"))
 
+    cgo_outputs = (
+        (LinuxBuilder, ("linux_so",)),
+        (WindowsBuilder, ("windows_dll",)),
+        (AppleGoBuilder, ("apple_xcframework", "LibXray.xcframework")),
+    )
+
+    def seed_previous_build(self, root, directories):
+        artifacts = [root / directory / "previous" for directory in directories]
+        for artifact in artifacts:
+            artifact.parent.mkdir(exist_ok=True)
+            artifact.write_bytes(b"previous output")
+        return artifacts
+
+    def test_missing_local_core_preserves_previous_build(self):
+        checkout = self.root / "libXray"
+        (checkout / "build").mkdir(parents=True)
+        for builder_type, directories in self.cgo_outputs:
+            for snapshot in (True, False):
+                with self.subTest(builder=builder_type.__name__, snapshot=snapshot):
+                    artifacts = self.seed_previous_build(checkout, directories)
+                    (checkout / "go.mod").write_bytes(b"original module\n")
+                    (checkout / "go.sum").write_bytes(b"original sums\n")
+                    builder = builder_type(str(checkout / "build"), True, snapshot)
+                    with self.assertRaisesRegex(Exception, "local Xray-core dir not found"):
+                        builder.build()
+                    for artifact in artifacts:
+                        self.assertEqual(artifact.read_bytes(), b"previous output")
+                    self.assertEqual((checkout / "go.mod").read_bytes(), b"original module\n")
+                    self.assertEqual((checkout / "go.sum").read_bytes(), b"original sums\n")
+
+    def test_missing_bridge_preserves_previous_build(self):
+        for builder_type, directories in self.cgo_outputs:
+            with self.subTest(builder=builder_type.__name__):
+                artifacts = self.seed_previous_build(self.root, directories)
+                builder = builder_type(str(self.root / "build"))
+                with patch("app.build.Builder.before_build"):
+                    with self.assertRaisesRegex(Exception, "cgo bridge entrypoint is missing"):
+                        builder.before_build()
+                for artifact in artifacts:
+                    self.assertEqual(artifact.read_bytes(), b"previous output")
+
+    def test_successful_preparation_clears_previous_build(self):
+        (self.root / "cgo_bridge").mkdir()
+        (self.root / "cgo_bridge" / "main.go").touch()
+        for builder_type, directories in self.cgo_outputs:
+            with self.subTest(builder=builder_type.__name__):
+                artifacts = self.seed_previous_build(self.root, directories)
+                builder = builder_type(str(self.root / "build"))
+                with patch("app.build.Builder.before_build"):
+                    builder.before_build()
+                for artifact in artifacts:
+                    self.assertFalse(artifact.exists(), artifact)
+
+    def test_apple_gomobile_clears_previous_build_only_after_setup(self):
+        (artifact,) = self.seed_previous_build(self.root, ("LibXray.xcframework",))
+        builder = AppleGoMobileBuilder(str(self.root / "build"))
+        with (
+            patch("app.build.Builder.before_build"),
+            patch.object(
+                builder, "prepare_gomobile", side_effect=[RuntimeError("setup failed"), None]
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "setup failed"):
+                builder.before_build()
+            self.assertEqual(artifact.read_bytes(), b"previous output")
+
+            builder.before_build()
+            self.assertFalse(artifact.exists())
+
     def test_build_restores_modules_on_success_and_failure(self):
         for fails in (False, True):
             with self.subTest(fails=fails):
