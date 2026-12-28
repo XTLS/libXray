@@ -7,8 +7,8 @@ from app.build import Builder
 class AppleGoMobileBuilder(Builder):
     def before_build(self):
         super().before_build()
-        self.clean_lib_dirs(["LibXray.xcframework"])
         self.prepare_gomobile()
+        self.clean_lib_dirs(["LibXray.xcframework"])
 
     def build(self):
         self.snapshot_go_env()
