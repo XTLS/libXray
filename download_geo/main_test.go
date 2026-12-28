@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -53,6 +54,25 @@ func TestDownloadFileIfNotExistsRetriesAfterHTTPError(t *testing.T) {
 	}
 }
 
+func TestDownloadFileIfNotExistsPublishesReadableFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "complete file")
+	}))
+	defer server.Close()
+
+	dst := filepath.Join(t.TempDir(), "sample.dat")
+	if err := downloadFileIfNotExists(server.URL, dst); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
+		t.Fatalf("published file permissions = %04o, want 0644", info.Mode().Perm())
+	}
+}
+
 func TestDownloadFileIfNotExistsDiscardsIncompleteFiles(t *testing.T) {
 	for _, name := range []string{"empty", "truncated"} {
 		t.Run(name, func(t *testing.T) {
@@ -64,8 +84,13 @@ func TestDownloadFileIfNotExistsDiscardsIncompleteFiles(t *testing.T) {
 			}))
 			defer server.Close()
 			dir := t.TempDir()
-			if err := downloadFileIfNotExists(server.URL, filepath.Join(dir, "sample.dat")); err == nil {
-				t.Fatal("expected a download error")
+			err := downloadFileIfNotExists(server.URL, filepath.Join(dir, "sample.dat"))
+			if name == "truncated" {
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Errorf("expected unexpected EOF, got %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "empty response") {
+				t.Errorf("expected empty response error, got %v", err)
 			}
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 0 {

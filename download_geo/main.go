@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,7 +34,7 @@ func downloadFileIfNotExists(url string, writePath string) error {
 	if _, err := os.Stat(writePath); err == nil {
 		fmt.Printf("File already exists: %s, skipping download.\n", writePath)
 		return nil
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
@@ -52,12 +53,21 @@ func downloadFileIfNotExists(url string, writePath string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	published := false
+	defer func() {
+		if !published {
+			os.Remove(tmp.Name())
+		}
+	}()
 
-	n, copyErr := io.Copy(tmp, resp.Body)
+	n, writeErr := io.Copy(tmp, resp.Body)
+	if writeErr == nil && n > 0 {
+		// CreateTemp uses 0600. Packagers preserve the mode of the published data files.
+		writeErr = tmp.Chmod(0o644)
+	}
 	closeErr := tmp.Close()
-	if copyErr != nil {
-		return copyErr
+	if writeErr != nil {
+		return writeErr
 	}
 	if closeErr != nil {
 		return closeErr
@@ -65,7 +75,11 @@ func downloadFileIfNotExists(url string, writePath string) error {
 	if n == 0 {
 		return fmt.Errorf("download %s: empty response", filepath.Base(writePath))
 	}
-	return os.Rename(tmp.Name(), writePath)
+	if err := os.Rename(tmp.Name(), writePath); err != nil {
+		return err
+	}
+	published = true
+	return nil
 }
 
 func saveTimestamp(datDir string, fileName string) error {
