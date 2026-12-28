@@ -1,7 +1,9 @@
 """Run: python3 build/test_build.py. No Go or platform build is run."""
+from io import StringIO
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import unittest
 from unittest.mock import call, patch
 from tempfile import TemporaryDirectory
@@ -12,7 +14,7 @@ from app.apple_gomobile import AppleGoMobileBuilder
 from app.build import LIBXRAY_MOD_NAME, XRAY_CORE_MOD_NAME, DEFAULT_XRAY_CORE_VERSION
 from app.linux import LinuxBuilder
 from app.windows import WindowsBuilder
-from main import parse_build_args
+from main import main, parse_build_args
 
 
 class BuildTest(unittest.TestCase):
@@ -179,6 +181,81 @@ class BuildTest(unittest.TestCase):
                         str(script.parent), *parse_build_args(options)
                     )
                     builder.return_value.build.assert_called_once_with()
+
+    def test_cli_rejects_separators_and_abbreviations_before_dispatch(self):
+        for args in (
+            ["--", "android"],
+            ["android", "--"],
+            ["android", "--", "local"],
+            ["apple", "--", "go"],
+            ["android", "local", "--"],
+            ["apple", "go", "--"],
+            ["--h"],
+            ["-help"],
+            ["-hh"],
+            ["-help", "--unknown"],
+            ["-h", "-h"],
+            ["--help", "-h"],
+            ["android", "-help"],
+            ["android", "--no-snap"],
+            ["--no-snap"],
+            ["--unknown", "--help"],
+            ["apple", "--unknown", "--help"],
+            ["linux", "--unknown", "--help"],
+            ["--help", "--unknown"],
+            ["windows", "--no-snapshot", "--"],
+        ):
+            with self.subTest(args=args), patch(
+                "main.build_dir_path", side_effect=AssertionError("unexpected build")
+            ), patch("sys.stdout", new_callable=StringIO) as stdout, patch(
+                "sys.stderr", new_callable=StringIO
+            ) as stderr:
+                with self.assertRaises(SystemExit) as result:
+                    main(args)
+                self.assertEqual(result.exception.code, 2)
+                self.assertIn("usage:", stderr.getvalue())
+                self.assertEqual(stdout.getvalue(), "")
+
+    def test_cli_help_returns_without_dispatch(self):
+        for target in ([], ["apple"], ["apple", "go"], ["linux", "local"]):
+            for flag in ("-h", "--help"):
+                with self.subTest(target=target, flag=flag), patch(
+                    "main.build_dir_path", side_effect=AssertionError("unexpected build")
+                ), patch("sys.stdout", new_callable=StringIO) as stdout:
+                    self.assertIsNone(main([*target, flag]))
+                    self.assertIn("usage:", stdout.getvalue())
+
+    def test_cli_prints_usage_for_help_and_invalid_arguments(self):
+        script = Path(__file__).with_name("main.py")
+        for options, status, message in (
+            (["--help"], 0, "Build libXray native artifacts"),
+            (["-h"], 0, "Build libXray native artifacts"),
+            (["-help"], 2, "-help"),
+            (["-help", "--unknown"], 2, "-help"),
+            (["apple", "--help"], 0, "recreate go.mod"),
+            (["linux", "-h"], 0, "restoring them"),
+            (["android", "--help"], 0, "go.sum"),
+            (["apple", "go", "-h"], 0, "Build libXray native artifacts"),
+            ([], 2, "platform"),
+            (["apple"], 2, "apple requires a build tool"),
+            (["apple", "clang"], 2, "apple requires a build tool"),
+            (["unknown"], 2, "invalid choice"),
+            (["linux", "local", "local"], 2, "unsupported args"),
+            (["windows", "--unknown"], 2, "unsupported args"),
+        ):
+            with self.subTest(options=options):
+                process = subprocess.run(
+                    [sys.executable, "-B", str(script), *options],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(process.returncode, status, process.stderr)
+                usage = process.stderr if status else process.stdout
+                self.assertIn("usage:", usage)
+                self.assertIn(message, " ".join(usage.split()))
+                self.assertEqual(process.stdout if status else process.stderr, "")
+                self.assertNotIn("Traceback", usage)
 
     def test_android_api_selects_relocation_packing(self):
         for value, api, packing in (
