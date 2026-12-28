@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -32,6 +34,8 @@ func downloadFileIfNotExists(url string, writePath string) error {
 	if _, err := os.Stat(writePath); err == nil {
 		fmt.Printf("File already exists: %s, skipping download.\n", writePath)
 		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 
 	client := http.Client{}
@@ -40,13 +44,42 @@ func downloadFileIfNotExists(url string, writePath string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s: %s", filepath.Base(writePath), resp.Status)
+	}
+
+	// A later build skips any file at writePath, so publish only a complete download.
+	tmp, err := os.CreateTemp(filepath.Dir(writePath), ".geo-*.tmp")
 	if err != nil {
 		return err
 	}
+	published := false
+	defer func() {
+		if !published {
+			os.Remove(tmp.Name())
+		}
+	}()
 
-	err = nodep.WriteBytes(body, writePath)
-	return err
+	n, writeErr := io.Copy(tmp, resp.Body)
+	if writeErr == nil && n > 0 {
+		// CreateTemp uses 0600. Packagers preserve the mode of the published data files.
+		writeErr = tmp.Chmod(0o644)
+	}
+	closeErr := tmp.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n == 0 {
+		return fmt.Errorf("download %s: empty response", filepath.Base(writePath))
+	}
+	if err := os.Rename(tmp.Name(), writePath); err != nil {
+		return err
+	}
+	published = true
+	return nil
 }
 
 func saveTimestamp(datDir string, fileName string) error {
