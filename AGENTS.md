@@ -53,18 +53,15 @@ Targets and local-core options are documented in [build usage](README.md#usage).
 
 ### Issue tracker
 
-GitHub Issues for `XTLS/libXray`. Before issue, PR or review work, read
-[issue tracker](docs/agents/issue-tracker.md).
+GitHub Issues for `XTLS/libXray`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Use the five canonical triage labels. Before triage, read
-[label mapping](docs/agents/triage-labels.md).
+Default five canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context layout. Before codebase exploration or domain/ADR work,
-read [domain guidance](docs/agents/domain.md).
+Single-context layout (`GLOSSARY.md` + `docs/adr/`). See `docs/agents/domain.md`.
 
 ## Verification
 
