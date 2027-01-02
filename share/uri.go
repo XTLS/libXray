@@ -290,7 +290,18 @@ func splitShareFragment(raw string) (body, fragment string) {
 	if !hasFragment {
 		return mainPart, ""
 	}
-	return mainPart, lenientPathUnescape(rawFragment)
+	return mainPart, stripShareFragmentMetadata(lenientPathUnescape(rawFragment))
+}
+
+// stripShareFragmentMetadata strips trailing extended metadata parameters
+// appended by panels such as Remnawave (e.g. "#Poland?serverDescription=<b64>")
+// from a decoded share-link fragment while preserving ordinary '?' characters
+// in node names.
+func stripShareFragmentMetadata(fragment string) string {
+	if before, _, ok := strings.Cut(fragment, "?serverDescription="); ok {
+		return before
+	}
+	return fragment
 }
 
 func lenientPathUnescape(s string) string {

@@ -380,3 +380,54 @@ func TestConvertShareLinksToXrayJson_ShadowsocksWithStreamQuery(t *testing.T) {
 	require.NotNil(t, ss.WSSettings)
 	assert.Equal(t, "tls", ss.Security)
 }
+
+func TestConvertShareLinksToXrayJson_RemnawaveServerDescriptionSuffix(t *testing.T) {
+	cases := []struct {
+		name string
+		link string
+		want string
+	}{
+		{
+			name: "vless plain suffix",
+			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#Poland?serverDescription=VGVzdCBkZXNjcmlwdGlvbg==",
+			want: "Poland",
+		},
+		{
+			name: "vless percent-encoded fragment and suffix",
+			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#%F0%9F%87%B5%F0%9F%87%B1%20Poland%3FserverDescription%3DVGVzdA%3D%3D",
+			want: "🇵🇱 Poland",
+		},
+		{
+			name: "trojan with suffix",
+			link: "trojan://pass@192.0.2.1:443?security=tls#Frankfurt?serverDescription=SGVsbG8=",
+			want: "Frankfurt",
+		},
+		{
+			name: "empty name before suffix",
+			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#?serverDescription=VGVzdA==",
+			want: "",
+		},
+		{
+			name: "ordinary question mark preserved",
+			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Node?region=eu",
+			want: "Node?region=eu",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := convertShareLinksForTest(tc.link)
+			require.NoError(t, err)
+			require.Len(t, cfg.OutboundConfigs, 1)
+			assert.Equal(t, tc.want, cfg.OutboundConfigs[0].Tag)
+		})
+	}
+
+	t.Run("base64 subscription strips suffix", func(t *testing.T) {
+		raw := "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#Poland?serverDescription=VGVzdCBkZXNjcmlwdGlvbg=="
+		encoded := base64.StdEncoding.EncodeToString([]byte(raw))
+		cfg, err := convertShareLinksForTest(encoded)
+		require.NoError(t, err)
+		require.Len(t, cfg.OutboundConfigs, 1)
+		assert.Equal(t, "Poland", cfg.OutboundConfigs[0].Tag)
+	})
+}
