@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 var errInvalidShareURI = errors.New("invalid share URI")
@@ -293,13 +294,20 @@ func splitShareFragment(raw string) (body, fragment string) {
 	return mainPart, stripShareFragmentMetadata(lenientPathUnescape(rawFragment))
 }
 
-// stripShareFragmentMetadata strips trailing extended metadata parameters
-// appended by panels such as Remnawave (e.g. "#Poland?serverDescription=<b64>")
-// from a decoded share-link fragment while preserving ordinary '?' characters
-// in node names.
+// stripShareFragmentMetadata removes a trailing Remnawave serverDescription
+// metadata parameter (e.g. "#Poland?serverDescription=<b64>") from a decoded
+// share-link fragment while preserving ordinary '?' characters in node names.
 func stripShareFragmentMetadata(fragment string) string {
 	if before, _, ok := strings.Cut(fragment, "?serverDescription="); ok {
-		return before
+		return strings.TrimRightFunc(before, unicode.IsSpace)
+	}
+	const ampKey = "&serverDescription="
+	if idx := strings.Index(fragment, ampKey); idx >= 0 && strings.Contains(fragment[:idx], "?") {
+		rest := fragment[idx+len(ampKey):]
+		if _, tail, hasMore := strings.Cut(rest, "&"); hasMore {
+			return fragment[:idx] + "&" + tail
+		}
+		return strings.TrimRightFunc(fragment[:idx], unicode.IsSpace)
 	}
 	return fragment
 }

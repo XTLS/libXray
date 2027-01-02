@@ -382,52 +382,100 @@ func TestConvertShareLinksToXrayJson_ShadowsocksWithStreamQuery(t *testing.T) {
 }
 
 func TestConvertShareLinksToXrayJson_RemnawaveServerDescriptionSuffix(t *testing.T) {
+	plainVLESS := "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#Poland?serverDescription=VGVzdCBkZXNjcmlwdGlvbg=="
+	legacySS := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pass@192.0.2.1:8388")) + "#Tokyo?serverDescription=VGVzdA=="
 	cases := []struct {
-		name string
-		link string
-		want string
+		name  string
+		input string
+		want  string
 	}{
 		{
-			name: "vless plain suffix",
-			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#Poland?serverDescription=VGVzdCBkZXNjcmlwdGlvbg==",
-			want: "Poland",
+			name:  "vless plain suffix",
+			input: plainVLESS,
+			want:  "Poland",
 		},
 		{
-			name: "vless percent-encoded fragment and suffix",
-			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#%F0%9F%87%B5%F0%9F%87%B1%20Poland%3FserverDescription%3DVGVzdA%3D%3D",
-			want: "🇵🇱 Poland",
+			name:  "vless mixed encoding (encoded name, plain suffix)",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#%F0%9F%87%B5%F0%9F%87%B1%20Poland?serverDescription=VGVzdCBkZXNjcmlwdGlvbg==",
+			want:  "🇵🇱 Poland",
 		},
 		{
-			name: "trojan with suffix",
-			link: "trojan://pass@192.0.2.1:443?security=tls#Frankfurt?serverDescription=SGVsbG8=",
-			want: "Frankfurt",
+			name:  "vless percent-encoded fragment and suffix",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#%F0%9F%87%B5%F0%9F%87%B1%20Poland%3FserverDescription%3DVGVzdA%3D%3D",
+			want:  "🇵🇱 Poland",
 		},
 		{
-			name: "empty name before suffix",
-			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#?serverDescription=VGVzdA==",
-			want: "",
+			name:  "trojan with suffix",
+			input: "trojan://pass@192.0.2.1:443?security=tls#Frankfurt?serverDescription=SGVsbG8=",
+			want:  "Frankfurt",
 		},
 		{
-			name: "ordinary question mark preserved",
-			link: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Node?region=eu",
-			want: "Node?region=eu",
+			name:  "legacy shadowsocks with suffix",
+			input: legacySS,
+			want:  "Tokyo",
+		},
+		{
+			name:  "empty name before suffix",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#?serverDescription=VGVzdA==",
+			want:  "",
+		},
+		{
+			name:  "whitespace-only name before suffix",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls# ?serverDescription=VGVzdA==",
+			want:  "",
+		},
+		{
+			name:  "trailing whitespace before suffix trimmed",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Poland ?serverDescription=VGVzdA==",
+			want:  "Poland",
+		},
+		{
+			name:  "url-safe unpadded base64 value",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Warsaw?serverDescription=ab-c_d",
+			want:  "Warsaw",
+		},
+		{
+			name:  "empty serverDescription value",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Warsaw?serverDescription=",
+			want:  "Warsaw",
+		},
+		{
+			name:  "node name with question mark before suffix",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Node?region=eu?serverDescription=VGVzdA==",
+			want:  "Node?region=eu",
+		},
+		{
+			name:  "ampersand serverDescription after question mark",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Node?region=eu&serverDescription=VGVzdA==",
+			want:  "Node?region=eu",
+		},
+		{
+			name:  "ampersand serverDescription followed by another param",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Node?region=eu&serverDescription=VGVzdA==&tag=1",
+			want:  "Node?region=eu&tag=1",
+		},
+		{
+			name:  "ordinary question mark preserved",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Node?region=eu",
+			want:  "Node?region=eu",
+		},
+		{
+			name:  "ampersand without question mark preserved",
+			input: "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls#Node&serverDescription=VGVzdA==",
+			want:  "Node&serverDescription=VGVzdA==",
+		},
+		{
+			name:  "base64 subscription strips suffix",
+			input: base64.StdEncoding.EncodeToString([]byte(plainVLESS)),
+			want:  "Poland",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := convertShareLinksForTest(tc.link)
+			cfg, err := convertShareLinksForTest(tc.input)
 			require.NoError(t, err)
 			require.Len(t, cfg.OutboundConfigs, 1)
 			assert.Equal(t, tc.want, cfg.OutboundConfigs[0].Tag)
 		})
 	}
-
-	t.Run("base64 subscription strips suffix", func(t *testing.T) {
-		raw := "vless://" + testShareUUID + "@192.0.2.1:443?encryption=none&security=tls&type=tcp#Poland?serverDescription=VGVzdCBkZXNjcmlwdGlvbg=="
-		encoded := base64.StdEncoding.EncodeToString([]byte(raw))
-		cfg, err := convertShareLinksForTest(encoded)
-		require.NoError(t, err)
-		require.Len(t, cfg.OutboundConfigs, 1)
-		assert.Equal(t, "Poland", cfg.OutboundConfigs[0].Tag)
-	})
 }
